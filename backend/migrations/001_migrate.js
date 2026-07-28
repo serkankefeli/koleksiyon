@@ -1,0 +1,317 @@
+/**
+ * 001_migrate.js
+ * PostgreSQL schema oluştur (idempotent) ve ilk admin hesabını bootstrap et.
+ * Sunucu her başladığında (entrypoint.sh) çalışır; IF NOT EXISTS sayesinde güvenli.
+ */
+
+try { require('dotenv').config({ path: require('path').join(__dirname, '../.env') }); } catch {}
+
+const { Pool } = require('pg');
+const bcrypt = require('bcryptjs');
+
+const pool = new Pool(process.env.DATABASE_URL
+  ? { connectionString: process.env.DATABASE_URL }
+  : {
+      host: process.env.PGHOST,
+      port: Number(process.env.PGPORT || 5432),
+      database: process.env.PGDATABASE,
+      user: process.env.PGUSER,
+      password: process.env.PGPASSWORD,
+    });
+
+const SCHEMA = `
+CREATE EXTENSION IF NOT EXISTS "pgcrypto";
+
+-- Admin (ve ileride opsiyonel müşteri) hesapları
+CREATE TABLE IF NOT EXISTS users (
+  id            TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+  name          TEXT NOT NULL,
+  email         TEXT UNIQUE NOT NULL,
+  password      TEXT NOT NULL,
+  role          TEXT NOT NULL DEFAULT 'admin' CHECK (role IN ('admin','customer')),
+  active        BOOLEAN NOT NULL DEFAULT true,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Kategoriler (self-referencing ağaç, max 3 seviye)
+CREATE TABLE IF NOT EXISTS categories (
+  id            TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+  name          TEXT NOT NULL,
+  slug          TEXT UNIQUE NOT NULL,
+  parent_id     TEXT REFERENCES categories(id) ON DELETE SET NULL,
+  level         INT NOT NULL DEFAULT 1 CHECK (level BETWEEN 1 AND 3),
+  icon          TEXT DEFAULT 'fa-folder',
+  sort_order    INT NOT NULL DEFAULT 0,
+  active        BOOLEAN NOT NULL DEFAULT true,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Ürünler = model/parent (örn. "Kehribar Tesbih Model A")
+CREATE TABLE IF NOT EXISTS products (
+  id            TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+  category_id   TEXT REFERENCES categories(id) ON DELETE SET NULL,
+  name          TEXT NOT NULL,
+  slug          TEXT UNIQUE NOT NULL,
+  description   TEXT DEFAULT '',
+  attributes    JSONB NOT NULL DEFAULT '[]',
+  featured      BOOLEAN NOT NULL DEFAULT false,
+  is_new        BOOLEAN NOT NULL DEFAULT false,
+  active        BOOLEAN NOT NULL DEFAULT true,
+  sort_order    INT NOT NULL DEFAULT 0,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_products_category ON products(category_id);
+CREATE INDEX IF NOT EXISTS idx_products_active   ON products(active);
+
+-- Varyantlar = gerçek satılabilir SKU
+CREATE TABLE IF NOT EXISTS product_variants (
+  id               TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+  product_id       TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  sku              TEXT UNIQUE NOT NULL,
+  attribute_values JSONB NOT NULL DEFAULT '{}',
+  price            NUMERIC(12,2) NOT NULL,
+  compare_at_price NUMERIC(12,2),
+  stock            INT NOT NULL DEFAULT 0,
+  sort_order       INT NOT NULL DEFAULT 0,
+  active           BOOLEAN NOT NULL DEFAULT true,
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_variants_product ON product_variants(product_id);
+CREATE INDEX IF NOT EXISTS idx_variants_attrs   ON product_variants USING GIN (attribute_values);
+
+-- Görseller: ürün geneli veya tek bir varyanta özel
+CREATE TABLE IF NOT EXISTS product_images (
+  id            SERIAL PRIMARY KEY,
+  product_id    TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  variant_id    TEXT REFERENCES product_variants(id) ON DELETE CASCADE,
+  url           TEXT NOT NULL,
+  sort_order    INT NOT NULL DEFAULT 0,
+  is_primary    BOOLEAN NOT NULL DEFAULT false,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_images_product ON product_images(product_id);
+CREATE INDEX IF NOT EXISTS idx_images_variant ON product_images(variant_id);
+
+CREATE SEQUENCE IF NOT EXISTS order_number_seq START 1000;
+
+-- Siparişler = normalize edilmiş başlık (misafir checkout: customer_id her zaman NULL)
+CREATE TABLE IF NOT EXISTS orders (
+  id                       TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+  order_number             TEXT UNIQUE NOT NULL,
+  customer_id              TEXT REFERENCES users(id) ON DELETE SET NULL,
+  customer_name            TEXT NOT NULL,
+  customer_email           TEXT NOT NULL,
+  customer_phone           TEXT NOT NULL,
+  shipping_address         TEXT NOT NULL,
+  shipping_city            TEXT NOT NULL,
+  shipping_district        TEXT DEFAULT '',
+  billing_same_as_shipping BOOLEAN NOT NULL DEFAULT true,
+  billing_address          TEXT,
+  subtotal                 NUMERIC(12,2) NOT NULL,
+  shipping_fee             NUMERIC(12,2) NOT NULL DEFAULT 0,
+  discount_amount          NUMERIC(12,2) NOT NULL DEFAULT 0,
+  total                    NUMERIC(12,2) NOT NULL,
+  currency                 TEXT NOT NULL DEFAULT 'TRY',
+  payment_status           TEXT NOT NULL DEFAULT 'pending' CHECK (payment_status IN ('pending','paid','failed','expired','refunded')),
+  fulfillment_status       TEXT NOT NULL DEFAULT 'processing' CHECK (fulfillment_status IN ('processing','shipped','delivered','cancelled')),
+  iyzico_token             TEXT,
+  iyzico_payment_id        TEXT,
+  note                     TEXT DEFAULT '',
+  created_at               TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  paid_at                  TIMESTAMPTZ,
+  cancelled_at             TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(payment_status);
+CREATE INDEX IF NOT EXISTS idx_orders_email  ON orders(customer_email);
+
+-- Sipariş kalemleri (fiyat/isim/SKU snapshot — ürün sonradan değişse de geçmiş doğru kalır)
+CREATE TABLE IF NOT EXISTS order_items (
+  id            SERIAL PRIMARY KEY,
+  order_id      TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  variant_id    TEXT REFERENCES product_variants(id) ON DELETE SET NULL,
+  product_name  TEXT NOT NULL,
+  variant_label TEXT NOT NULL DEFAULT '',
+  sku           TEXT NOT NULL,
+  unit_price    NUMERIC(12,2) NOT NULL,
+  quantity      INT NOT NULL DEFAULT 1,
+  line_total    NUMERIC(12,2) NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_order_items_order ON order_items(order_id);
+
+-- Ödeme audit log (iyzico callback/verify izi)
+CREATE TABLE IF NOT EXISTS payment_logs (
+  id        TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+  type      TEXT,
+  data      JSONB DEFAULT '{}',
+  logged_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- Site ayarları (iyzico anahtarları, kargo ücreti, bakım modu, SMTP)
+CREATE TABLE IF NOT EXISTS app_config (
+  key        TEXT PRIMARY KEY,
+  value      JSONB NOT NULL,
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- Müşteri adres defteri
+CREATE TABLE IF NOT EXISTS customer_addresses (
+  id             TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+  customer_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  label          TEXT NOT NULL DEFAULT 'Ev',
+  recipient_name TEXT NOT NULL,
+  phone          TEXT NOT NULL,
+  address        TEXT NOT NULL,
+  city           TEXT NOT NULL,
+  district       TEXT DEFAULT '',
+  is_default     BOOLEAN NOT NULL DEFAULT false,
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_addresses_customer ON customer_addresses(customer_id);
+
+-- Favoriler / istek listesi
+CREATE TABLE IF NOT EXISTS wishlist_items (
+  id          SERIAL PRIMARY KEY,
+  customer_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  product_id  TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (customer_id, product_id)
+);
+CREATE INDEX IF NOT EXISTS idx_wishlist_customer ON wishlist_items(customer_id);
+
+-- Ürün yorumları/puanlama (satın alma zorunlu değil, varsa verified_purchase işaretlenir)
+CREATE TABLE IF NOT EXISTS product_reviews (
+  id                TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+  product_id        TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  customer_id       TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  order_id          TEXT REFERENCES orders(id) ON DELETE SET NULL,
+  rating            INT NOT NULL CHECK (rating BETWEEN 1 AND 5),
+  comment           TEXT DEFAULT '',
+  verified_purchase BOOLEAN NOT NULL DEFAULT false,
+  created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (product_id, customer_id)
+);
+CREATE INDEX IF NOT EXISTS idx_reviews_product ON product_reviews(product_id);
+
+-- İndirim kuponları
+CREATE TABLE IF NOT EXISTS coupons (
+  id           TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+  code         TEXT UNIQUE NOT NULL,
+  type         TEXT NOT NULL CHECK (type IN ('percentage','fixed')),
+  value        NUMERIC(12,2) NOT NULL CHECK (value > 0),
+  min_subtotal NUMERIC(12,2) NOT NULL DEFAULT 0,
+  max_uses     INT,
+  used_count   INT NOT NULL DEFAULT 0,
+  active       BOOLEAN NOT NULL DEFAULT true,
+  starts_at    TIMESTAMPTZ,
+  expires_at   TIMESTAMPTZ,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_coupons_code ON coupons(code);
+
+-- orders zaten var olduğu için yeni sütun ayrı bir idempotent ALTER olarak eklenir
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS coupon_code TEXT;
+
+-- users zaten var olduğu için müşteri telefonu ayrı bir idempotent ALTER olarak eklenir
+ALTER TABLE users ADD COLUMN IF NOT EXISTS phone TEXT DEFAULT '';
+
+-- products zaten var olduğu için kampanya bayrağı ayrı bir idempotent ALTER olarak eklenir
+ALTER TABLE products ADD COLUMN IF NOT EXISTS is_campaign BOOLEAN NOT NULL DEFAULT false;
+
+-- İade/iptal talepleri
+CREATE TABLE IF NOT EXISTS return_requests (
+  id           TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+  order_id     TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  customer_id  TEXT REFERENCES users(id) ON DELETE SET NULL,
+  reason       TEXT NOT NULL,
+  status       TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected','completed')),
+  admin_note   TEXT DEFAULT '',
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_return_requests_order ON return_requests(order_id);
+
+-- Stok bildirimi bekleme listesi ("tekrar stoğa girince haber ver")
+CREATE TABLE IF NOT EXISTS stock_notifications (
+  id          SERIAL PRIMARY KEY,
+  variant_id  TEXT NOT NULL REFERENCES product_variants(id) ON DELETE CASCADE,
+  email       TEXT NOT NULL,
+  notified    BOOLEAN NOT NULL DEFAULT false,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (variant_id, email)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_notifications_variant ON stock_notifications(variant_id);
+
+-- Blog yazıları (SEO/içerik pazarlaması)
+CREATE TABLE IF NOT EXISTS blog_posts (
+  id           TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+  title        TEXT NOT NULL,
+  slug         TEXT UNIQUE NOT NULL,
+  content      TEXT NOT NULL DEFAULT '',
+  cover_image  TEXT,
+  published    BOOLEAN NOT NULL DEFAULT false,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_blog_posts_published ON blog_posts(published);
+
+-- orders zaten var olduğu için yeni sütunlar ayrı idempotent ALTER olarak eklenir
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS gift_wrap BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS gift_message TEXT DEFAULT '';
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS tracking_number TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS carrier TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS reminder_sent BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS reservation_released_at TIMESTAMPTZ;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_form_html TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_form_expires_at TIMESTAMPTZ;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS refund_status TEXT NOT NULL DEFAULT 'none';
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS refund_type TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS refund_amount NUMERIC(12,2);
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS refund_reference TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS refund_error TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS refunded_at TIMESTAMPTZ;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS inventory_restocked_at TIMESTAMPTZ;
+`;
+
+async function bootstrapAdmin(client) {
+  const { rows } = await client.query('SELECT COUNT(*) FROM users');
+  if (parseInt(rows[0].count, 10) > 0) return;
+
+  const email = process.env.ADMIN_EMAIL || 'admin@koleksiyon.me';
+  if (process.env.NODE_ENV === 'production' && !process.env.ADMIN_PASSWORD) {
+    throw new Error('ADMIN_PASSWORD üretim ortamında zorunludur.');
+  }
+  const password = process.env.ADMIN_PASSWORD || 'YerelGelistirme123!';
+  const hash = await bcrypt.hash(password, 12);
+
+  await client.query(
+    `INSERT INTO users (name, email, password, role, active) VALUES ($1,$2,$3,'admin',true)`,
+    ['Admin', email.toLowerCase(), hash]
+  );
+  console.log(`[migrate] Bootstrap admin oluşturuldu: ${email}`);
+}
+
+async function run() {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    console.log('[migrate] Schema oluşturuluyor...');
+    await client.query(SCHEMA);
+    await bootstrapAdmin(client);
+    await client.query('COMMIT');
+    console.log('[migrate] Migration tamamlandı.');
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('[migrate] HATA:', err.message);
+    throw err;
+  } finally {
+    client.release();
+    await pool.end();
+  }
+}
+
+run().catch(err => {
+  console.error(err);
+  process.exit(1);
+});

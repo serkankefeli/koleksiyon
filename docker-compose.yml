@@ -1,0 +1,87 @@
+services:
+
+  # ── PostgreSQL Veritabanı ──────────────────────────────────────────────────
+  db:
+    image: postgres:16-alpine
+    container_name: koleksiyon-db
+    restart: unless-stopped
+    environment:
+      - POSTGRES_DB=${POSTGRES_DB:-koleksiyon}
+      - POSTGRES_USER=${POSTGRES_USER:-koleksiyon}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+    volumes:
+      - koleksiyon_pgdata:/var/lib/postgresql/data
+    networks:
+      - koleksiyon_net
+    ports:
+      - "127.0.0.1:5436:5432"   # Ayni sunucuda festb2b (5434) ve baska projeler (5435) kullaniliyor olabilir, cakismasin diye 5436
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-koleksiyon} -d ${POSTGRES_DB:-koleksiyon}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  # ── Backend (Node.js / Express) ────────────────────────────────────────────
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: koleksiyon-backend
+    restart: unless-stopped
+    environment:
+      - NODE_ENV=production
+      - PORT=4000
+      - JWT_SECRET=${JWT_SECRET:?JWT_SECRET must be set}
+      - PGHOST=db
+      - PGPORT=5432
+      - PGDATABASE=${POSTGRES_DB:-koleksiyon}
+      - PGUSER=${POSTGRES_USER:-koleksiyon}
+      - PGPASSWORD=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      - SITE_URL=${SITE_URL:-https://koleksiyon.me}
+      - ADMIN_EMAIL=${ADMIN_EMAIL:-admin@koleksiyon.me}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:?ADMIN_PASSWORD must be set}
+      - IYZICO_API_KEY=${IYZICO_API_KEY:-}
+      - IYZICO_SECRET_KEY=${IYZICO_SECRET_KEY:-}
+      - IYZICO_MODE=${IYZICO_MODE:-sandbox}
+      - IYZICO_BASE_URL=${IYZICO_BASE_URL:-}
+    volumes:
+      - koleksiyon_uploads:/app/uploads
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - koleksiyon_net
+    expose:
+      - "4000"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:4000/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  # ── Frontend (React + Nginx) ───────────────────────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: koleksiyon-frontend
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-8081}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - koleksiyon_net
+
+networks:
+  koleksiyon_net:
+    driver: bridge
+
+volumes:
+  koleksiyon_pgdata:
+    driver: local
+  koleksiyon_uploads:
+    driver: local
