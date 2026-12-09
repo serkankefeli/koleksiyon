@@ -6,6 +6,7 @@ import { firstValueFrom } from 'rxjs';
 import { ApiService } from '../core/api.service';
 import { IconComponent } from '../shared/icon.component';
 import { ProductCardComponent } from '../shared/product-card.component';
+import { RevealDirective } from '../shared/reveal.directive';
 
 const uid = () => globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 const localDate = (value: string | null) => value ? new Date(value).toISOString().slice(0, 16) : '';
@@ -194,7 +195,7 @@ export class AdminMarketplacePage implements OnInit {
 
 @Component({
   standalone: true,
-  imports: [CommonModule, RouterLink, ProductCardComponent, IconComponent],
+  imports: [CommonModule, RouterLink, ProductCardComponent, IconComponent, RevealDirective],
   template: `
     @if (loading) {
       <div class="market-store-loading"><span></span><p>Pazar Yeri hazırlanıyor...</p></div>
@@ -202,12 +203,18 @@ export class AdminMarketplacePage implements OnInit {
       <section class="card market-store-empty"><app-icon name="grid" [size]="36" /><h1>Pazar Yeri şu anda kapalı</h1><p>{{ error || 'Yeni seçkiler hazırlanıyor. Lütfen daha sonra tekrar ziyaret edin.' }}</p><a routerLink="/urunler" class="btn">Ürünlere Git</a></section>
     } @else {
       @if (config.sliderEnabled && config.slides.length) {
-        <section class="market-store-slider">
+        <section class="market-store-slider gallery-hero" (touchstart)="touchStartX = $event.changedTouches[0].clientX" (touchend)="swipe($event)">
           @for (slide of config.slides; track slide.id; let i = $index) {
-            <article [class.active]="i === activeSlide" [style.background-image]="slide.imageUrl ? 'linear-gradient(90deg, rgba(16,24,40,.88), rgba(16,24,40,.25)), url(' + slide.imageUrl + ')' : ''">
-              <div><span>ÖZEL SEÇKİ</span><h2>{{ slide.title }}</h2><p>{{ slide.subtitle }}</p>@if (slide.buttonText && slide.buttonLink) { <a [href]="slide.buttonLink" class="btn">{{ slide.buttonText }} <app-icon name="chevron-right" [size]="16" /></a> }</div>
+            <article [class.active]="i === activeSlide" [class.leaving]="i === previousSlideIndex">
+              @if (slideImage(slide, i); as image) { <div class="gallery-hero-image" [style.background-image]="'url(' + image + ')'"></div> }
+              <div class="gallery-hero-shade"></div>
+              <div class="gallery-hero-copy"><span>ÖZEL SEÇKİ</span><h2>{{ slide.title }}</h2><p>{{ slide.subtitle }}</p>@if (slide.buttonText && slide.buttonLink) { <a [href]="slide.buttonLink" class="btn">{{ slide.buttonText }} <app-icon name="chevron-right" [size]="16" /></a> }</div>
+              @if (!slide.imageUrl && slideProduct(i); as product) {
+                <a class="gallery-hero-label" [routerLink]="['/urun', product.slug]"><small>{{ product.categoryName }}</small><b>{{ product.name }}</b></a>
+              }
             </article>
           }
+          @if (config.autoPlay && config.slides.length > 1) { <div class="gallery-hero-progress"><i [style.animation-duration.ms]="config.slideInterval || 5000" [class.run]="progressRun"></i></div> }
           @if (config.slides.length > 1) {
             <button class="market-slider-arrow prev" (click)="previousSlide()" aria-label="Önceki slider"><app-icon name="chevron-left" /></button>
             <button class="market-slider-arrow next" (click)="nextSlide()" aria-label="Sonraki slider"><app-icon name="chevron-right" /></button>
@@ -216,10 +223,10 @@ export class AdminMarketplacePage implements OnInit {
         </section>
       }
       <section class="market-store-section">
-        <div class="market-store-section-head"><div><span>KOLEKSİYONLAR</span><h2>Ne arıyorsunuz?</h2></div></div>
+        <div class="market-store-section-head" appReveal><div><span>KOLEKSİYONLAR</span><h2>Ne arıyorsunuz?</h2></div></div>
         <div class="collection-tiles">
           @for (group of collections; track group.slug) {
-            <a class="collection-tile" [class]="'collection-tile ' + group.slug" routerLink="/urunler" [queryParams]="{ category: group.slug }">
+            <a class="collection-tile" [class]="'collection-tile ' + group.slug" routerLink="/urunler" [queryParams]="{ category: group.slug }" appReveal>
               <small>{{ group.eyebrow }}</small>
               <h3>{{ group.title }}</h3>
               <p>{{ group.text }}</p>
@@ -230,17 +237,17 @@ export class AdminMarketplacePage implements OnInit {
       </section>
       @if (config.announcementBoardEnabled && config.announcements.length) {
         <section class="market-store-section">
-          <div class="market-store-section-head"><div><span>GÜNCEL</span><h2>{{ config.announcementTitle }}</h2></div><p>Kampanyalar ve koleksiyondan son haberler</p></div>
+          <div class="market-store-section-head" appReveal><div><span>GÜNCEL</span><h2>{{ config.announcementTitle }}</h2></div><p>Kampanyalar ve koleksiyondan son haberler</p></div>
           <div class="market-store-announcements">
             @for (item of config.announcements; track item.id) {
-              <article [class]="item.type"><span class="market-announcement-icon"><app-icon [name]="item.type === 'campaign' ? 'ticket' : item.type === 'warning' ? 'megaphone' : 'message'" /></span><div><small>{{ announcementLabel(item.type) }}</small><h3>{{ item.title }}</h3><p>{{ item.content }}</p>@if (item.linkText && item.linkUrl) { <a [href]="item.linkUrl">{{ item.linkText }} <app-icon name="chevron-right" [size]="14" /></a> }</div></article>
+              <article [class]="item.type" appReveal><span class="market-announcement-icon"><app-icon [name]="item.type === 'campaign' ? 'ticket' : item.type === 'warning' ? 'megaphone' : 'message'" /></span><div><small>{{ announcementLabel(item.type) }}</small><h3>{{ item.title }}</h3><p>{{ item.content }}</p>@if (item.linkText && item.linkUrl) { <a [href]="item.linkUrl">{{ item.linkText }} <app-icon name="chevron-right" [size]="14" /></a> }</div></article>
             }
           </div>
         </section>
       }
       @if (config.showcaseEnabled) {
         <section class="market-store-section">
-          <div class="market-store-section-head"><div><span>VİTRİN</span><h2>{{ config.showcaseTitle }}</h2></div><a routerLink="/urunler">Tüm ürünleri gör <app-icon name="chevron-right" [size]="15" /></a></div>
+          <div class="market-store-section-head" appReveal><div><span>VİTRİN</span><h2>{{ config.showcaseTitle }}</h2></div><a routerLink="/urunler">Tüm ürünleri gör <app-icon name="chevron-right" [size]="15" /></a></div>
           @if (featuredProducts.length) { <div class="grid products">@for (product of featuredProducts; track product.id) { <app-product-card [product]="product" /> }</div> }
           @else { <div class="card market-store-product-empty"><app-icon name="package" [size]="28" /><p>Vitrine henüz ürün seçilmedi.</p></div> }
         </section>
@@ -250,7 +257,9 @@ export class AdminMarketplacePage implements OnInit {
 })
 export class MarketplacePage implements OnInit, OnDestroy {
   config: any = { slides: [], announcements: [], featuredProductIds: [] };
-  featuredProducts: any[] = []; activeSlide = 0; loading = true; error = '';
+  featuredProducts: any[] = []; activeSlide = 0; previousSlideIndex = -1; progressRun = true; touchStartX = 0; loading = true; error = '';
+  // Görseli olmayan slaytlar, vitrindeki eserlerin fotoğraflarıyla bir sergi duvarı gibi dolar.
+  private artworks: any[] = [];
   collections = [
     { slug: 'tesbih', eyebrow: 'El işçiliği', title: 'Tesbih', text: 'Kehribar, oltu ve doğal taş tesbihler; imame ve aksesuarlar.' },
     { slug: 'tablo', eyebrow: 'Özgün eser', title: 'Tablo', text: 'Yağlıboya, akrilik ve suluboya tablolar, sınırlı baskılar.' },
@@ -267,14 +276,38 @@ export class MarketplacePage implements OnInit, OnDestroy {
       this.collections = [...this.collections].sort((a, b) => (position.get(a.slug) ?? 99) - (position.get(b.slug) ?? 99));
       const byId = new Map((catalog.products || []).map((product: any) => [product.id, product]));
       this.featuredProducts = (config.featuredProductIds || []).map((id: string) => byId.get(id)).filter(Boolean);
+      const withImage = (product: any) => !!this.coverImage(product);
+      // Önce tablolar (sergi duvarı), sonra vitrindeki ve diğer görselli ürünler.
+      const isPainting = (product: any) => /tablo/i.test(`${product.categorySlug || ''} ${product.categoryName || ''}`);
+      const candidates = [...this.featuredProducts, ...(catalog.products || []).filter((product: any) => !this.featuredProducts.includes(product))].filter(withImage);
+      this.artworks = [...candidates.filter(isPainting), ...candidates.filter(product => !isPainting(product))];
       this.startTimer();
     } catch (error: any) { this.error = error?.error?.message || 'Pazar Yeri içeriği yüklenemedi.'; }
     finally { this.loading = false; this.cdr.detectChanges(); }
   }
   ngOnDestroy() { if (this.timer) clearInterval(this.timer); }
-  nextSlide() { this.activeSlide = (this.activeSlide + 1) % this.config.slides.length; }
-  previousSlide() { this.activeSlide = (this.activeSlide - 1 + this.config.slides.length) % this.config.slides.length; }
-  setSlide(index: number) { this.activeSlide = index; this.startTimer(); }
+  nextSlide() { this.goTo(this.activeSlide + 1); }
+  previousSlide() { this.goTo(this.activeSlide - 1); this.startTimer(); }
+  setSlide(index: number) { this.goTo(index); this.startTimer(); }
+  swipe(event: TouchEvent) {
+    const distance = event.changedTouches[0].clientX - this.touchStartX;
+    if (Math.abs(distance) > 50) { distance < 0 ? this.goTo(this.activeSlide + 1) : this.goTo(this.activeSlide - 1); this.startTimer(); }
+  }
+  private goTo(index: number) {
+    const count = this.config.slides.length;
+    const next = (index + count) % count;
+    if (next === this.activeSlide) return;
+    this.previousSlideIndex = this.activeSlide;
+    this.activeSlide = next;
+    // İlerleme çizgisini baştan başlat
+    this.progressRun = false; this.cdr.detectChanges(); requestAnimationFrame(() => { this.progressRun = true; this.cdr.detectChanges(); });
+  }
+  slideProduct(index: number) { return this.artworks.length ? this.artworks[index % this.artworks.length] : null; }
+  slideImage(slide: any, index: number) { return slide.imageUrl || this.coverImage(this.slideProduct(index)); }
+  private coverImage(product: any) {
+    const images = (product?.images || []).filter((media: any) => media.mediaType !== 'video');
+    return (images.find((image: any) => image.isPrimary) || images[0])?.url || '';
+  }
   announcementLabel(type: string) { return ({ campaign: 'KAMPANYA', warning: 'ÖNEMLİ', success: 'DUYURU', info: 'BİLGİLENDİRME' } as any)[type] || 'DUYURU'; }
   private startTimer() {
     if (this.timer) clearInterval(this.timer);

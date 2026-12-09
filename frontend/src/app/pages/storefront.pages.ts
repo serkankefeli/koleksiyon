@@ -1,5 +1,5 @@
 import { CommonModule, DatePipe, Location } from '@angular/common';
-import { ChangeDetectorRef, Component, OnInit, signal } from '@angular/core';
+import { ChangeDetectorRef, Component, ElementRef, OnInit, ViewChild, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
@@ -270,7 +270,7 @@ export class OrderSummaryComponent implements OnInit {
         <section class="product-gallery" tabindex="0" (keydown.arrowleft)="showImage(-1)" (keydown.arrowright)="showImage(1)"><div class="card product-main-image"
              (touchstart)="touchStartX = $event.changedTouches[0].clientX" (touchend)="swipe($event)">
           @if (activeImage?.mediaType === 'video') { <video [src]="activeImage.url" controls playsinline preload="metadata"></video> }
-          @else if (activeImage) { <img [src]="activeImage.url" [alt]="product.name + ' — fotoğraf ' + (activeIndex + 1)"> }
+          @else if (activeImage) { <img #mainImage class="product-hero-image" [src]="activeImage.url" [alt]="product.name + ' — fotoğraf ' + (activeIndex + 1)" (click)="openLightbox()" title="Büyütmek için tıklayın"> }
           @else { <span>✦</span> }
           @if (gallery.length > 1) {
             <button type="button" class="gallery-nav prev" (click)="showImage(-1)" aria-label="Önceki fotoğraf">‹</button>
@@ -279,12 +279,26 @@ export class OrderSummaryComponent implements OnInit {
           }
         </div>
           <div class="product-thumbs">@for (media of gallery; track media.id; let i = $index) {
-            <button class="card" [class.active]="activeImage?.id === media.id" (click)="activeImage = media" [attr.aria-label]="'Fotoğraf ' + (i + 1)">
+            <button class="card" [class.active]="activeImage?.id === media.id" (click)="select(media)" [attr.aria-label]="'Fotoğraf ' + (i + 1)">
               @if (media.mediaType === 'video') { <video [src]="media.url" muted preload="metadata"></video><span class="video-thumb-badge">▶</span> }
               @else { <img [src]="media.url" alt=""> }
             </button>
           }</div>
         </section>
+        <dialog #lightbox class="gallery-lightbox" (click)="lightboxBackdrop($event)" (keydown.arrowleft)="showImage(-1)" (keydown.arrowright)="showImage(1)"
+                (touchstart)="touchStartX = $event.changedTouches[0].clientX" (touchend)="swipe($event)" (close)="lightboxOpen = false">
+          @if (lightboxOpen && activeImage && activeImage.mediaType !== 'video') {
+            <figure>
+              <img #lightboxImage [src]="activeImage.url" [alt]="product.name">
+              <figcaption><b>{{ product.name }}</b><span>{{ product.categoryName }}</span>@if (gallery.length > 1) { <em>{{ activeIndex + 1 }} / {{ gallery.length }}</em> }</figcaption>
+            </figure>
+          }
+          <button type="button" class="lightbox-close" (click)="closeLightbox()" aria-label="Kapat">×</button>
+          @if (gallery.length > 1) {
+            <button type="button" class="lightbox-nav prev" (click)="showImage(-1)" aria-label="Önceki fotoğraf">‹</button>
+            <button type="button" class="lightbox-nav next" (click)="showImage(1)" aria-label="Sonraki fotoğraf">›</button>
+          }
+        </dialog>
         <section class="product-info">
           <p class="product-info-category">{{ product.categoryName }}</p><div class="product-title-row"><h1>{{ product.name }}</h1>
             @if (auth.customer()) { <button class="icon-button" (click)="wishlist.toggle(product.id)" aria-label="Favori durumunu değiştir"><app-icon name="heart" [size]="22" [filled]="wishlist.has(product.id)" /></button> }</div>
@@ -312,7 +326,12 @@ export class OrderSummaryComponent implements OnInit {
   `
 })
 export class ProductDetailPage implements OnInit {
-  product: any; notFound = false; variant: any; variantId = ''; activeImage: any; qty = 1; added = false; touchStartX = 0;
+  product: any; notFound = false; variant: any; variantId = ''; activeImage: any; qty = 1; added = false; touchStartX = 0; lightboxOpen = false;
+  @ViewChild('mainImage') private mainImage?: ElementRef<HTMLImageElement>;
+  @ViewChild('lightboxImage') private lightboxImage?: ElementRef<HTMLImageElement>;
+  @ViewChild('lightbox') private lightbox?: ElementRef<HTMLDialogElement>;
+  // Ürün kartından gelindiyse kartın verisi: sayfa beklemeden açılır, görsel karttan büyüyerek gelir.
+  private readonly previewProduct = inject(Router).getCurrentNavigation()?.extras.state?.['product'];
   stockEmail = ''; stockMessage = ''; reviews: any[] = []; reviewRating = 5; reviewComment = '';
   readonly money = money;
   get gallery() {
@@ -326,8 +345,34 @@ export class ProductDetailPage implements OnInit {
   showImage(step: number) {
     const items = this.gallery;
     if (items.length < 2) return;
-    this.activeImage = items[(this.activeIndex + step + items.length) % items.length];
+    this.changeImage(items[(this.activeIndex + step + items.length) % items.length], step);
   }
+  select(media: any) {
+    const items = this.gallery;
+    const from = this.activeIndex, to = items.findIndex((item: any) => item.id === media.id);
+    if (to === from) return;
+    this.changeImage(media, to > from ? 1 : -1);
+  }
+  // Yeni fotoğraf, gidilen yönden kayarak ve netleşerek gelir (Web Animations API).
+  private changeImage(media: any, direction: number) {
+    this.activeImage = media;
+    this.cdr.detectChanges();
+    if (globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    for (const ref of [this.mainImage, this.lightboxImage]) {
+      ref?.nativeElement.animate(
+        [{ opacity: 0, transform: `translateX(${direction * 48}px) scale(1.03)`, filter: 'blur(6px)' }, { opacity: 1, transform: 'none', filter: 'blur(0)' }],
+        { duration: 520, easing: 'cubic-bezier(.2,.8,.2,1)' }
+      );
+    }
+  }
+  openLightbox() {
+    if (!this.activeImage || this.activeImage.mediaType === 'video') return;
+    this.lightboxOpen = true;
+    this.cdr.detectChanges();
+    this.lightbox?.nativeElement.showModal();
+  }
+  closeLightbox() { this.lightbox?.nativeElement.close(); }
+  lightboxBackdrop(event: MouseEvent) { if (event.target === this.lightbox?.nativeElement) this.closeLightbox(); }
   swipe(event: TouchEvent) {
     const distance = event.changedTouches[0].clientX - this.touchStartX;
     if (Math.abs(distance) > 40) this.showImage(distance < 0 ? 1 : -1);
@@ -341,19 +386,35 @@ export class ProductDetailPage implements OnInit {
     private readonly cdr: ChangeDetectorRef, private readonly seo: SeoService, private readonly location: Location) {}
   async ngOnInit() {
     const slug = this.route.snapshot.paramMap.get('slug');
+    if (this.previewProduct?.slug === slug) this.showProduct(this.previewProduct);
+    let fresh: any;
     try {
-      this.product = await firstValueFrom(this.api.get(`/catalog/products/${slug}`));
-      // Eski adresle açıldıysa tarayıcıdaki adresi güncel adrese çevir.
-      if (this.product.slug && this.product.slug !== slug) this.location.replaceState(`/urun/${this.product.slug}`);
-      this.variant = this.product.variants?.[0]; this.variantId = this.variant?.id || '';
-      this.activeImage = this.firstImage(); this.stockEmail = this.auth.customer()?.email || '';
-      this.seo.setProduct(this.product);
-      const reviewData: any = await firstValueFrom(this.api.get(`/reviews/product/${this.product.id}`));
-      this.reviews = reviewData.reviews || [];
+      fresh = await firstValueFrom(this.api.get(`/catalog/products/${slug}`));
     } catch {
-      if (!this.product) this.notFound = true;
+      this.product = null; this.notFound = true;
       this.seo.setPage({ title: 'Ürün Bulunamadı | koleksiyon.me', description: 'Aradığınız ürün bulunamadı.', path: `/urun/${slug}`, robots: 'noindex, follow' });
-    } finally { this.cdr.detectChanges(); }
+      this.cdr.detectChanges();
+      return;
+    }
+    // Eski adresle açıldıysa tarayıcıdaki adresi güncel adrese çevir.
+    if (fresh.slug && fresh.slug !== slug) this.location.replaceState(`/urun/${fresh.slug}`);
+    this.showProduct(fresh, this.product?.id === fresh.id);
+    this.stockEmail = this.auth.customer()?.email || '';
+    this.seo.setProduct(fresh);
+    this.cdr.detectChanges();
+    try {
+      const reviewData: any = await firstValueFrom(this.api.get(`/reviews/product/${fresh.id}`));
+      this.reviews = reviewData.reviews || [];
+    } catch { /* değerlendirmeler yüklenemezse ürün yine gösterilir */ }
+    this.cdr.detectChanges();
+  }
+  // keepSelection: kart verisiyle açılmış sayfa güncel veriyle yenilenirken seçili seçenek ve fotoğraf korunur.
+  private showProduct(product: any, keepSelection = false) {
+    const variantId = this.variant?.id, imageId = this.activeImage?.id;
+    this.product = product;
+    this.variant = (keepSelection && product.variants?.find((item: any) => item.id === variantId)) || product.variants?.[0];
+    this.variantId = this.variant?.id || '';
+    this.activeImage = (keepSelection && this.gallery.find((media: any) => media.id === imageId)) || this.firstImage();
   }
   variantLabel(item: any) { return Object.values(item.attributeValues || {}).join(' / ') || item.sku || 'Standart'; }
   selectVariant(id: string) { this.variant = this.product.variants.find((item: any) => item.id === id); this.activeImage = this.firstImage(); }

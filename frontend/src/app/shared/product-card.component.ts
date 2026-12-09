@@ -3,16 +3,18 @@ import { RouterLink } from '@angular/router';
 import { AuthService } from '../core/auth.service';
 import { WishlistService } from '../core/wishlist.service';
 import { IconComponent } from './icon.component';
+import { RevealDirective } from './reveal.directive';
 
 @Component({
   selector: 'app-product-card',
   standalone: true,
-  imports: [RouterLink, IconComponent],
+  imports: [RouterLink, IconComponent, RevealDirective],
   template: `
-    <a [routerLink]="['/urun', product().slug]" class="card interactive product-card">
+    <a [routerLink]="['/urun', product().slug]" [state]="{ product: product() }" class="card interactive product-card" appReveal (click)="markHero($event)">
       <div class="product-card-image">
         @if (primaryImage) {
-          <img [src]="primaryImage" [alt]="product().name" (error)="imageFailed = true" [class.hidden]="imageFailed">
+          <img class="product-card-main" [src]="primaryImage" [alt]="product().name" loading="lazy" decoding="async"
+               (load)="imageLoaded = true" [class.loaded]="imageLoaded" (error)="imageFailed = true" [class.hidden]="imageFailed">
           @if (secondaryImage && !imageFailed) { <img class="product-card-alt" [src]="secondaryImage" alt="" loading="lazy"> }
         }
         @if (!primaryImage || imageFailed) { <div class="image-placeholder">✦</div> }
@@ -45,6 +47,16 @@ import { IconComponent } from './icon.component';
 export class ProductCardComponent {
   readonly product = input.required<any>();
   imageFailed = false;
+  imageLoaded = false;
+
+  // Tıklanan kartın görseli, ürün sayfasındaki büyük görsele dönüşerek açılır (View Transitions "paylaşılan öğe").
+  markHero(event: MouseEvent) {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) return;
+    const image = (event.currentTarget as HTMLElement).querySelector<HTMLElement>('.product-card-main');
+    if (!image) return;
+    image.style.setProperty('view-transition-name', 'product-hero');
+    setTimeout(() => image.style.removeProperty('view-transition-name'), 1200);
+  }
 
   constructor(readonly auth: AuthService, readonly wishlist: WishlistService) {}
 
