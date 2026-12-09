@@ -8,6 +8,7 @@ const { notifyStockAvailability } = require('../services/stockNotification');
 const detectMediaFile = require('../utils/detectMediaFile');
 const { storeMedia, deleteMedia } = require('../services/mediaStorage');
 const { parseShippingExtraFee } = require('../services/shippingFee');
+const { uniqueSlug } = require('../utils/slug');
 
 function validateVariantInput(variant, partial = false) {
   if ((!partial || variant.sku !== undefined) && (typeof variant.sku !== 'string' || !variant.sku.trim() || variant.sku.length > 100)) {
@@ -26,13 +27,6 @@ function validateVariantInput(variant, partial = false) {
   return null;
 }
 
-function slugify(name) {
-  return name
-    .toLowerCase()
-    .replace(/ç/g, 'c').replace(/ğ/g, 'g').replace(/ı/g, 'i').replace(/ö/g, 'o').replace(/ş/g, 's').replace(/ü/g, 'u')
-    .replace(/\s+/g, '-')
-    .replace(/[^a-z0-9-]/g, '') + '-' + Date.now();
-}
 
 // ─── Multer setup (çoklu ürün görseli yükleme) ────────────────────────────────
 const ALLOWED_MIMES = {
@@ -145,7 +139,7 @@ router.post('/', authenticate, requireAdmin, async (req, res) => {
     const { rows: pRows } = await client.query(
       `INSERT INTO products (category_id, name, slug, description, attributes, featured, is_new, is_campaign, sort_order, shipping_extra_fee)
        VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9,$10) RETURNING *`,
-      [categoryId || null, name, slugify(name), description || '', JSON.stringify(attributes || []),
+      [categoryId || null, name, await uniqueSlug(client, 'products', name, 'urun'), description || '', JSON.stringify(attributes || []),
        !!featured, !!isNew, !!isCampaign, sortOrder || 0, shippingExtra.value || 0]
     );
     const product = pRows[0];
@@ -220,9 +214,8 @@ router.put('/:id', authenticate, requireAdmin, async (req, res) => {
     let idx = 1;
 
     if (name !== undefined) {
+      // Ürün adresi (slug) ad değişse de korunur: paylaşılan bağlantılar ve arama kayıtları bozulmasın.
       sets.push(`name=$${idx++}`); vals.push(name);
-      // Slug sadece isim gerçekten değiştiğinde yeniden üretilir — SEO/sepet linklerinin bozulmaması için
-      if (name !== existing[0].name) { sets.push(`slug=$${idx++}`); vals.push(slugify(name)); }
     }
     if (categoryId !== undefined)  { sets.push(`category_id=$${idx++}`); vals.push(categoryId || null); }
     if (description !== undefined) { sets.push(`description=$${idx++}`); vals.push(description); }

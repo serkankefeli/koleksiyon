@@ -2,14 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { authenticate, requireAdmin } = require('../middleware/auth');
 const pool = require('../db');
-
-function slugify(name) {
-  return name
-    .toLowerCase()
-    .replace(/ç/g, 'c').replace(/ğ/g, 'g').replace(/ı/g, 'i').replace(/ö/g, 'o').replace(/ş/g, 's').replace(/ü/g, 'u')
-    .replace(/\s+/g, '-')
-    .replace(/[^a-z0-9-]/g, '') + '-' + Date.now();
-}
+const { uniqueSlug } = require('../utils/slug');
 
 function mapCategory(r) {
   return {
@@ -53,7 +46,7 @@ router.post('/', authenticate, requireAdmin, async (req, res) => {
     const { rows: inserted } = await pool.query(
       `INSERT INTO categories (name, slug, parent_id, level, icon, sort_order, active)
        VALUES ($1,$2,$3,$4,$5,$6,true) RETURNING *`,
-      [name, slugify(name), resolvedParentId, level, icon || 'fa-folder', sortOrder]
+      [name, await uniqueSlug(pool, 'categories', name, 'kategori'), resolvedParentId, level, icon || 'fa-folder', sortOrder]
     );
 
     res.status(201).json(mapCategory(inserted[0]));
@@ -117,7 +110,7 @@ router.put('/:id', authenticate, requireAdmin, async (req, res) => {
     if (order !== undefined)    { sets.push(`sort_order=$${idx++}`); vals.push(order); }
     if (parentId !== undefined) { sets.push(`parent_id=$${idx++}`);  vals.push(parentId || null); }
     if (active !== undefined)   { sets.push(`active=$${idx++}`);     vals.push(active); }
-    if (name !== undefined)     { sets.push(`slug=$${idx++}`);       vals.push(slugify(name)); }
+    // Adres (slug) ad değişse de korunur: menü, paylaşılan bağlantılar ve arama kayıtları bozulmasın.
 
     if (sets.length === 0) return res.json(mapCategory(existing[0]));
 
