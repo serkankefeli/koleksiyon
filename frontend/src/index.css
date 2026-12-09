@@ -2214,3 +2214,59 @@ h1, h2, h3, h4 { font-weight: 600; letter-spacing: -0.01em; }
 .admin-category-row.child .admin-category-name strong { font-weight: 600; }
 .admin-category-name small { color: var(--text-muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .admin-category-empty { padding: 24px; text-align: center; }
+
+/* ── Mobil uyumluluk düzeltmeleri ─────────────────────────────────────────── */
+input[type=file] { max-width: 100%; }
+.admin-product-toolbar > .admin-view-toggle { justify-self: start; }
+h1 + .cart-layout { margin-top: 18px; }
+.checkout-summary > div { gap: 12px; }
+.checkout-summary > div > :last-child { flex: 0 0 auto; white-space: nowrap; }
+
+@media (max-width: 760px) {
+  /* Mağaza kategori şeridi yana kayar: sağ kenarda solma, devamı olduğunu gösterir */
+  .store-category-bar .container { padding-right: 32px; -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent); }
+
+  /* Sepet satırı: görsel | ad + kaldır / adet + tutar */
+  .cart-row { grid-template-columns: 64px minmax(0, 1fr) auto; grid-template-areas: "thumb info remove" "thumb qty total"; gap: 8px 12px; align-items: center; }
+  .cart-row .cart-thumb { grid-area: thumb; width: 64px; height: 64px; align-self: start; overflow: hidden; border-radius: 10px; }
+  .cart-row .cart-info { grid-area: info; min-width: 0; gap: 2px; }
+  .cart-row .qty-input { grid-area: qty; grid-column: auto; width: 84px; }
+  .cart-row > strong { grid-area: total; text-align: right; white-space: nowrap; }
+  .cart-row > button { grid-area: remove; align-self: start; }
+
+  /* Ödeme: sipariş özeti ve kupon formun üstünde */
+  .checkout-summary { order: -1; }
+}
+
+@media (max-width: 700px) {
+  /* iOS, 16px altındaki alanlara dokununca sayfayı büyütür */
+  input:not([type=checkbox]):not([type=radio]):not([type=file]), select, textarea { font-size: 16px; }
+
+  /* Admin özet ekranı */
+  .dashboard-heading-actions { gap: 8px; }
+  .dashboard-heading-actions .btn { flex: 1; width: auto; min-height: 44px; padding: 10px 12px; white-space: nowrap; }
+  .dashboard-metric-grid { grid-template-columns: 1fr 1fr; gap: 10px; }
+  .dashboard-metric-card { flex-direction: column; align-items: flex-start; gap: 10px; padding: 14px; }
+  .dashboard-metric-icon { width: 36px; height: 36px; flex-basis: 36px; border-radius: 11px; }
+  .dashboard-metric-card strong { font-size: 19px; }
+  .dashboard-order-list > a { padding: 11px 14px; }
+  .dashboard-order-list > a > app-icon { display: none; }
+
+  /* Admin ürün listesi: araç çubuğu ve satırlar */
+  .admin-product-toolbar { grid-template-columns: 1fr 1fr; }
+  .admin-product-toolbar > .admin-product-search, .admin-product-toolbar > select[aria-label] { grid-column: 1 / -1; }
+  .admin-product-toolbar > .admin-view-toggle { justify-self: start; }
+  .admin-product-toolbar > .btn { grid-column: auto; }
+  .admin-product-row { grid-template-columns: 28px 52px minmax(0, 1fr) auto; grid-template-areas: "order thumb main main" "order thumb price price" "order thumb stock actions"; gap: 6px 10px; align-items: start; padding: 12px; }
+  .admin-row-order { grid-area: order; align-self: center; }
+  .admin-row-thumb { grid-area: thumb; width: 52px; height: 52px; }
+  .admin-row-main { grid-area: main; }
+  .admin-row-price { grid-area: price; text-align: left; }
+  .admin-row-stock { grid-area: stock; align-self: center; text-align: left; }
+  .admin-row-actions { grid-area: actions; justify-content: flex-end; }
+
+  /* Admin içerik sayfaları: sayfa listesi ve düzenleyici ekrana sığsın */
+  .content-editor-layout { grid-template-columns: minmax(0, 1fr); }
+  .content-page-list, .content-editor { min-width: 0; }
+  .content-editor-heading { flex-direction: column; }
+}

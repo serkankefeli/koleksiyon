@@ -262,9 +262,10 @@ export class OrderSummaryComponent implements OnInit {
 
 @Component({
   standalone: true,
-  imports: [FormsModule, IconComponent],
+  imports: [FormsModule, IconComponent, RouterLink],
   template: `
-    @if (!product) { <p>Yükleniyor...</p> } @else {
+    @if (notFound) { <div class="empty-state"><h1>Ürün bulunamadı</h1><p>Aradığınız ürün kaldırılmış ya da adresi değişmiş olabilir.</p><a routerLink="/urunler" class="btn">Tüm Ürünlere Göz At</a></div> }
+    @else if (!product) { <p>Yükleniyor...</p> } @else {
       <div class="product-detail">
         <section class="product-gallery" tabindex="0" (keydown.arrowleft)="showImage(-1)" (keydown.arrowright)="showImage(1)"><div class="card product-main-image"
              (touchstart)="touchStartX = $event.changedTouches[0].clientX" (touchend)="swipe($event)">
@@ -311,7 +312,7 @@ export class OrderSummaryComponent implements OnInit {
   `
 })
 export class ProductDetailPage implements OnInit {
-  product: any; variant: any; variantId = ''; activeImage: any; qty = 1; added = false; touchStartX = 0;
+  product: any; notFound = false; variant: any; variantId = ''; activeImage: any; qty = 1; added = false; touchStartX = 0;
   stockEmail = ''; stockMessage = ''; reviews: any[] = []; reviewRating = 5; reviewComment = '';
   readonly money = money;
   get gallery() {
@@ -350,6 +351,7 @@ export class ProductDetailPage implements OnInit {
       const reviewData: any = await firstValueFrom(this.api.get(`/reviews/product/${this.product.id}`));
       this.reviews = reviewData.reviews || [];
     } catch {
+      if (!this.product) this.notFound = true;
       this.seo.setPage({ title: 'Ürün Bulunamadı | koleksiyon.me', description: 'Aradığınız ürün bulunamadı.', path: `/urun/${slug}`, robots: 'noindex, follow' });
     } finally { this.cdr.detectChanges(); }
   }
