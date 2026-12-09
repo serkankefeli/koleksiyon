@@ -47,7 +47,7 @@ const CATALOG_QUERY = `
     FROM product_variants pv WHERE pv.product_id = p.id AND pv.active = true
   ) v ON true
   LEFT JOIN LATERAL (
-    SELECT json_agg(pi.* ORDER BY pi.sort_order) AS images
+    SELECT json_agg(pi.* ORDER BY pi.sort_order, pi.id) AS images
     FROM product_images pi WHERE pi.product_id = p.id
   ) img ON true
   LEFT JOIN LATERAL (

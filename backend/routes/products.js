@@ -42,6 +42,7 @@ const ALLOWED_MIMES = {
   'video/mp4': { extension: '.mp4', mediaType: 'video', contentType: 'video/mp4' },
   'video/webm': { extension: '.webm', mediaType: 'video', contentType: 'video/webm' },
 };
+const MAX_MEDIA_PER_PRODUCT = 20;
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 50 * 1024 * 1024, files: 10 },
@@ -98,7 +99,7 @@ const PRODUCT_QUERY = `
     FROM product_variants pv WHERE pv.product_id = p.id
   ) v ON true
   LEFT JOIN LATERAL (
-    SELECT json_agg(pi.* ORDER BY pi.sort_order) AS images
+    SELECT json_agg(pi.* ORDER BY pi.sort_order, pi.id) AS images
     FROM product_images pi WHERE pi.product_id = p.id
   ) img ON true
 `;
@@ -337,6 +338,22 @@ router.post(
       }
     }
 
+    const { rows: [state] } = await client.query(
+      `SELECT COUNT(*)::int AS count,
+              COALESCE(MAX(sort_order), -1)::int AS max_order,
+              BOOL_OR(is_primary AND media_type = 'image') AS has_primary
+         FROM product_images WHERE product_id=$1`,
+      [req.params.id]
+    );
+    if (state.count + verified.length > MAX_MEDIA_PER_PRODUCT) {
+      throw Object.assign(
+        new Error(`Bir ürüne en fazla ${MAX_MEDIA_PER_PRODUCT} fotoğraf veya video eklenebilir (şu an ${state.count}).`),
+        { statusCode: 400 }
+      );
+    }
+    let nextOrder = state.max_order + 1;
+    let needsPrimary = !state.has_primary;
+
     const inserted = [];
     for (const { file, detected } of verified) {
       const stored = await storeMedia({
@@ -347,10 +364,12 @@ router.post(
         filenamePrefix: req.params.id,
       });
       storedMedia.push(stored);
+      const makePrimary = needsPrimary && detected.mediaType === 'image';
+      if (makePrimary) needsPrimary = false;
       const { rows } = await client.query(
-        `INSERT INTO product_images (product_id, variant_id, url, media_type)
-         VALUES ($1,$2,$3,$4) RETURNING *`,
-        [req.params.id, variantId, stored.url, detected.mediaType]
+        `INSERT INTO product_images (product_id, variant_id, url, media_type, sort_order, is_primary)
+         VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
+        [req.params.id, variantId, stored.url, detected.mediaType, nextOrder++, makePrimary]
       );
       inserted.push(mapImage(rows[0]));
     }
@@ -363,6 +382,41 @@ router.post(
     res.status(err.statusCode || 500).json({
       message: err.statusCode ? err.message : 'Medya dosyaları yüklenemedi.',
     });
+  } finally {
+    client?.release();
+  }
+});
+
+// Galeri sırasını toplu kaydeder: { imageIds: [3, 1, 2] }
+router.put('/:id/images/order', authenticate, requireAdmin, async (req, res) => {
+  const ids = req.body?.imageIds;
+  if (!Array.isArray(ids) || !ids.length || ids.length > MAX_MEDIA_PER_PRODUCT ||
+      !ids.every(id => Number.isInteger(Number(id)) && Number(id) > 0) ||
+      new Set(ids.map(Number)).size !== ids.length) {
+    return res.status(400).json({ message: 'Geçersiz sıralama listesi.' });
+  }
+  let client;
+  try {
+    client = await pool.connect();
+    await client.query('BEGIN');
+    const { rows } = await client.query(
+      'SELECT id FROM product_images WHERE product_id=$1',
+      [req.params.id]
+    );
+    const owned = new Set(rows.map(row => row.id));
+    if (rows.length !== ids.length || !ids.every(id => owned.has(Number(id)))) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ message: 'Liste, ürünün tüm medya dosyalarını içermelidir.' });
+    }
+    for (const [index, id] of ids.entries()) {
+      await client.query('UPDATE product_images SET sort_order=$1 WHERE id=$2', [index, Number(id)]);
+    }
+    await client.query('COMMIT');
+    res.json({ message: 'Sıralama kaydedildi.' });
+  } catch (err) {
+    if (client) await client.query('ROLLBACK').catch(() => {});
+    console.error('Image order error:', err.message);
+    res.status(500).json({ message: 'Sunucu hatası.' });
   } finally {
     client?.release();
   }
@@ -400,6 +454,14 @@ router.delete('/:id/images/:imageId', authenticate, requireAdmin, async (req, re
     if (!rows.length) return res.status(404).json({ message: 'Görsel bulunamadı.' });
 
     await pool.query('DELETE FROM product_images WHERE id=$1', [req.params.imageId]);
+    if (rows[0].is_primary) {
+      await pool.query(
+        `UPDATE product_images SET is_primary=true WHERE id=(
+           SELECT id FROM product_images WHERE product_id=$1 AND media_type='image'
+           ORDER BY sort_order, id LIMIT 1)`,
+        [req.params.id]
+      );
+    }
     await deleteMedia(rows[0].url).catch(error => {
       console.error('Deleted product media cleanup error:', error.message);
     });
