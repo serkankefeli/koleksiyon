@@ -8,6 +8,7 @@ function mapCategory(r) {
   return {
     id: r.id, name: r.name, slug: r.slug, parentId: r.parent_id,
     level: r.level, icon: r.icon, order: r.sort_order, active: r.active,
+    legacySlugs: r.legacy_slugs || [],
   };
 }
 

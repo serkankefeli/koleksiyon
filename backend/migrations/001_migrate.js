@@ -47,6 +47,8 @@ CREATE TABLE IF NOT EXISTS categories (
   active        BOOLEAN NOT NULL DEFAULT true,
   created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+-- Kategorinin önceki adresleri: eski bağlantılar yeni adrese yönlendirilir.
+ALTER TABLE categories ADD COLUMN IF NOT EXISTS legacy_slugs TEXT[] NOT NULL DEFAULT '{}';
 
 -- Ürünler = model/parent (örn. "Yağlıboya Manzara Tablosu")
 CREATE TABLE IF NOT EXISTS products (
@@ -465,12 +467,38 @@ async function bootstrapAdmin(client) {
   console.log(`[migrate] Bootstrap admin oluşturuldu: ${email}`);
 }
 
+// Eski sürümün ürettiği "kehribar-tesbihler-1784936016893" gibi sonu zaman damgalı
+// kategori adreslerini temizler; eski adres legacy_slugs içinde saklanır. Tekrar çalışması güvenlidir.
+async function fixTimestampedCategorySlugs(client) {
+  const { rows } = await client.query(
+    "SELECT id, slug FROM categories WHERE slug ~ '-[0-9]{10,}$' ORDER BY created_at"
+  );
+  for (const row of rows) {
+    const base = row.slug.replace(/-[0-9]{10,}$/, '') || 'kategori';
+    let candidate = base;
+    for (let n = 2; ; n++) {
+      const { rowCount } = await client.query(
+        'SELECT 1 FROM categories WHERE id<>$2 AND (slug=$1 OR $1 = ANY(legacy_slugs))',
+        [candidate, row.id]
+      );
+      if (!rowCount) break;
+      candidate = `${base}-${n}`;
+    }
+    await client.query(
+      'UPDATE categories SET slug=$1, legacy_slugs = array_append(legacy_slugs, $2) WHERE id=$3',
+      [candidate, row.slug, row.id]
+    );
+    console.log(`[migrate] Kategori adresi düzeltildi: ${row.slug} → ${candidate}`);
+  }
+}
+
 async function run() {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     console.log('[migrate] Schema oluşturuluyor...');
     await client.query(SCHEMA);
+    await fixTimestampedCategorySlugs(client);
     await bootstrapAdmin(client);
     await client.query('COMMIT');
     console.log('[migrate] Migration tamamlandı.');

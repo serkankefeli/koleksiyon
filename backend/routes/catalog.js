@@ -70,7 +70,7 @@ router.get('/products', async (req, res) => {
       // Ana kategori seçildiğinde alt kategorilerdeki ürünler de listelenir (en fazla 3 seviye).
       conditions.push(`p.category_id IN (
         WITH RECURSIVE tree AS (
-          SELECT id FROM categories WHERE slug=$${idx} OR id=$${idx}
+          SELECT id FROM categories WHERE slug=$${idx} OR id=$${idx} OR $${idx} = ANY(legacy_slugs)
           UNION
           SELECT c.id FROM categories c JOIN tree t ON c.parent_id = t.id
         ) SELECT id FROM tree)`);

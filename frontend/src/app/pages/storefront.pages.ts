@@ -166,15 +166,22 @@ export class CatalogPage implements OnInit {
 
   constructor(private readonly api: ApiService, private readonly route: ActivatedRoute, private readonly router: Router) {}
   ngOnInit() {
-    firstValueFrom(this.api.get<any[]>('/categories')).then(data => this.categories = data).catch(() => {});
+    firstValueFrom(this.api.get<any[]>('/categories')).then(data => { this.categories = data; this.redirectLegacyCategory(); }).catch(() => {});
     this.route.queryParamMap.subscribe(params => {
       this.category = params.get('category') || ''; this.search = params.get('search') || '';
+      this.redirectLegacyCategory();
       this.sort = params.get('sort') || ''; this.minPrice = params.get('minPrice') || '';
       this.maxPrice = params.get('maxPrice') || ''; this.page = Number(params.get('page') || 1);
       this.featured = params.get('featured') === 'true'; this.campaign = params.get('campaign') === 'true';
       this.inStock = params.get('inStock') === 'true';
       this.load();
     });
+  }
+  // Eski kategori adresiyle gelen bağlantıyı (ör. paylaşılmış link) güncel adrese çevirir.
+  private redirectLegacyCategory() {
+    if (!this.category || this.categories.some(item => item.slug === this.category)) return;
+    const current = this.categories.find(item => (item.legacySlugs || []).includes(this.category));
+    if (current) this.router.navigate([], { relativeTo: this.route, queryParams: { category: current.slug }, queryParamsHandling: 'merge', replaceUrl: true });
   }
   setParam(key: string, value: any) {
     this.router.navigate([], { relativeTo: this.route, queryParams: { [key]: value || null, ...(key !== 'page' ? { page: null } : {}) }, queryParamsHandling: 'merge' });
