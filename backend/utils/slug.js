@@ -23,10 +23,8 @@ async function uniqueSlug(db, table, value, fallback) {
   const base = slugify(value) || fallback;
   for (let n = 1; n <= 50; n++) {
     const candidate = n === 1 ? base : `${base}-${n}`;
-    const sql = table === 'categories'
-      ? 'SELECT 1 FROM categories WHERE slug=$1 OR $1 = ANY(legacy_slugs)'
-      : `SELECT 1 FROM ${table} WHERE slug=$1`;
-    const { rowCount } = await db.query(sql, [candidate]);
+    // Eski adresler de dolu sayılır; yoksa eski bir bağlantı başka kayda gider.
+    const { rowCount } = await db.query(`SELECT 1 FROM ${table} WHERE slug=$1 OR $1 = ANY(legacy_slugs)`, [candidate]);
     if (!rowCount) return candidate;
   }
   return `${base}-${Date.now()}`;

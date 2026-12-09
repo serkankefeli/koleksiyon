@@ -135,7 +135,11 @@ router.get('/products', async (req, res) => {
 // GET /api/catalog/products/:slug — ürün detayı
 router.get('/products/:slug', async (req, res) => {
   try {
-    const { rows } = await pool.query(`${CATALOG_QUERY} WHERE p.slug=$1 AND p.active=true`, [req.params.slug]);
+    // Eski adresle gelen istek de bulunur; yanıttaki güncel slug ile istemci adresi düzeltir.
+    const { rows } = await pool.query(
+      `${CATALOG_QUERY} WHERE (p.slug=$1 OR $1 = ANY(p.legacy_slugs)) AND p.active=true ORDER BY (p.slug=$1) DESC LIMIT 1`,
+      [req.params.slug]
+    );
     if (!rows.length) return res.status(404).json({ message: 'Ürün bulunamadı.' });
     res.json(mapCatalogProduct(rows[0]));
   } catch (err) {

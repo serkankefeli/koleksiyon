@@ -65,6 +65,8 @@ CREATE TABLE IF NOT EXISTS products (
   created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+-- Ürünün önceki adresleri: eski bağlantılar yeni adrese yönlendirilir.
+ALTER TABLE products ADD COLUMN IF NOT EXISTS legacy_slugs TEXT[] NOT NULL DEFAULT '{}';
 CREATE INDEX IF NOT EXISTS idx_products_category ON products(category_id);
 CREATE INDEX IF NOT EXISTS idx_products_active   ON products(active);
 
@@ -468,27 +470,30 @@ async function bootstrapAdmin(client) {
 }
 
 // Eski sürümün ürettiği "kehribar-tesbihler-1784936016893" gibi sonu zaman damgalı
-// kategori adreslerini temizler; eski adres legacy_slugs içinde saklanır. Tekrar çalışması güvenlidir.
-async function fixTimestampedCategorySlugs(client) {
+// kategori ve ürün adreslerini temizler; eski adres legacy_slugs içinde saklanır. Tekrar çalışması güvenlidir.
+const SLUG_FIX_TABLES = { categories: { label: 'Kategori', fallback: 'kategori' }, products: { label: 'Ürün', fallback: 'urun' } };
+
+async function fixTimestampedSlugs(client, table) {
+  const { label, fallback } = SLUG_FIX_TABLES[table];
   const { rows } = await client.query(
-    "SELECT id, slug FROM categories WHERE slug ~ '-[0-9]{10,}$' ORDER BY created_at"
+    `SELECT id, slug FROM ${table} WHERE slug ~ '-[0-9]{10,}$' ORDER BY created_at`
   );
   for (const row of rows) {
-    const base = row.slug.replace(/-[0-9]{10,}$/, '') || 'kategori';
+    const base = row.slug.replace(/-[0-9]{10,}$/, '') || fallback;
     let candidate = base;
     for (let n = 2; ; n++) {
       const { rowCount } = await client.query(
-        'SELECT 1 FROM categories WHERE id<>$2 AND (slug=$1 OR $1 = ANY(legacy_slugs))',
+        `SELECT 1 FROM ${table} WHERE id<>$2 AND (slug=$1 OR $1 = ANY(legacy_slugs))`,
         [candidate, row.id]
       );
       if (!rowCount) break;
       candidate = `${base}-${n}`;
     }
     await client.query(
-      'UPDATE categories SET slug=$1, legacy_slugs = array_append(legacy_slugs, $2) WHERE id=$3',
+      `UPDATE ${table} SET slug=$1, legacy_slugs = array_append(legacy_slugs, $2) WHERE id=$3`,
       [candidate, row.slug, row.id]
     );
-    console.log(`[migrate] Kategori adresi düzeltildi: ${row.slug} → ${candidate}`);
+    console.log(`[migrate] ${label} adresi düzeltildi: ${row.slug} → ${candidate}`);
   }
 }
 
@@ -498,7 +503,8 @@ async function run() {
     await client.query('BEGIN');
     console.log('[migrate] Schema oluşturuluyor...');
     await client.query(SCHEMA);
-    await fixTimestampedCategorySlugs(client);
+    await fixTimestampedSlugs(client, 'categories');
+    await fixTimestampedSlugs(client, 'products');
     await bootstrapAdmin(client);
     await client.query('COMMIT');
     console.log('[migrate] Migration tamamlandı.');

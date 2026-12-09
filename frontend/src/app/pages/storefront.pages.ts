@@ -1,4 +1,4 @@
-import { CommonModule, DatePipe } from '@angular/common';
+import { CommonModule, DatePipe, Location } from '@angular/common';
 import { ChangeDetectorRef, Component, OnInit, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
@@ -337,11 +337,13 @@ export class ProductDetailPage implements OnInit {
   }
   constructor(private readonly api: ApiService, private readonly route: ActivatedRoute, readonly cart: CartService,
     readonly auth: AuthService, readonly wishlist: WishlistService, readonly settings: SettingsService,
-    private readonly cdr: ChangeDetectorRef, private readonly seo: SeoService) {}
+    private readonly cdr: ChangeDetectorRef, private readonly seo: SeoService, private readonly location: Location) {}
   async ngOnInit() {
     const slug = this.route.snapshot.paramMap.get('slug');
     try {
       this.product = await firstValueFrom(this.api.get(`/catalog/products/${slug}`));
+      // Eski adresle açıldıysa tarayıcıdaki adresi güncel adrese çevir.
+      if (this.product.slug && this.product.slug !== slug) this.location.replaceState(`/urun/${this.product.slug}`);
       this.variant = this.product.variants?.[0]; this.variantId = this.variant?.id || '';
       this.activeImage = this.firstImage(); this.stockEmail = this.auth.customer()?.email || '';
       this.seo.setProduct(this.product);
