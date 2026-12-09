@@ -4,10 +4,14 @@
  * Çalıştırma: npm run seed:demo
  *
  * Demo kayıtları demo- / DEMO- önekiyle oluşturulur; mevcut gerçek ürünlere
- * dokunulmaz. Harici görseller yalnızca demo amaçlı placeholder URL'lerdir.
+ * dokunulmaz. Ürün görselleri backend/seed-assets/demo/ klasöründedir
+ * (Unsplash Lisansı, kaynakları README.md içinde) ve uploads/products/
+ * altına kopyalanır.
  */
+const fs = require('fs');
+const path = require('path');
 try {
-  require('dotenv').config({ path: require('path').join(__dirname, '../.env') });
+  require('dotenv').config({ path: path.join(__dirname, '../.env') });
 } catch {}
 
 const pool = require('../db');
@@ -36,7 +40,7 @@ const products = [
     isNew: true,
     isCampaign: false,
     sortOrder: 10,
-    image: 'https://placehold.co/800x800/92400e/ffffff.png?text=Gun+Batimi',
+    image: 'demo-gun-batimi.webp',
     variants: [
       { sku: 'DEMO-YGB-001-5070', attributeValues: { boyut: '50x70 cm', cerceve: 'Çerçevesiz' }, price: 4500, compareAtPrice: null, stock: 1 },
     ],
@@ -51,7 +55,7 @@ const products = [
     isNew: true,
     isCampaign: true,
     sortOrder: 20,
-    image: 'https://placehold.co/800x800/1e3a8a/ffffff.png?text=Soyut+Akrilik',
+    image: 'demo-soyut-kompozisyon.webp',
     variants: [
       { sku: 'DEMO-AKR-001-4060', attributeValues: { boyut: '40x60 cm', cerceve: 'Çerçevesiz' }, price: 2400, compareAtPrice: 2800, stock: 1 },
       { sku: 'DEMO-AKR-001-4060-C', attributeValues: { boyut: '40x60 cm', cerceve: 'Ahşap çerçeveli' }, price: 2950, compareAtPrice: 3400, stock: 1 },
@@ -67,7 +71,7 @@ const products = [
     isNew: true,
     isCampaign: false,
     sortOrder: 30,
-    image: 'https://placehold.co/800x800/065f46/ffffff.png?text=Suluboya+Naturmort',
+    image: 'demo-cicekli-naturmort.webp',
     variants: [
       { sku: 'DEMO-SLB-001-3040', attributeValues: { boyut: '30x40 cm', cerceve: 'Paspartulu' }, price: 1350, compareAtPrice: null, stock: 1 },
     ],
@@ -82,7 +86,7 @@ const products = [
     isNew: false,
     isCampaign: false,
     sortOrder: 40,
-    image: 'https://placehold.co/800x800/374151/ffffff.png?text=Istanbul+Baski',
+    image: 'demo-istanbul-silueti.webp',
     variants: [
       { sku: 'DEMO-BSK-001-3045', attributeValues: { boyut: '30x45 cm', cerceve: 'Çerçevesiz' }, price: 650, compareAtPrice: 750, stock: 20 },
       { sku: 'DEMO-BSK-001-5075', attributeValues: { boyut: '50x75 cm', cerceve: 'Çerçevesiz' }, price: 990, compareAtPrice: 1150, stock: 10 },
@@ -98,7 +102,7 @@ const products = [
     isNew: true,
     isCampaign: false,
     sortOrder: 50,
-    image: 'https://placehold.co/800x800/7c2d12/ffffff.png?text=Boyama+Seti',
+    image: 'demo-boyama-seti.webp',
     variants: [
       { sku: 'DEMO-HOB-001', attributeValues: { icerik: 'Standart set' }, price: 480, compareAtPrice: 550, stock: 25 },
     ],
@@ -172,7 +176,27 @@ async function ensureVariant(client, productId, input) {
   return { id: result.rows[0].id, created: true };
 }
 
-async function ensureImage(client, productId, url) {
+const ASSET_DIR = path.join(__dirname, '../seed-assets/demo');
+const PRODUCT_UPLOAD_DIR = path.join(__dirname, '../uploads/products');
+
+// Görseli uploads/products altına kopyalar (varsa dokunmaz) ve yayın URL'sini döner.
+function installImage(fileName) {
+  const source = path.join(ASSET_DIR, fileName);
+  const target = path.join(PRODUCT_UPLOAD_DIR, fileName);
+  if (!fs.existsSync(target)) {
+    fs.mkdirSync(PRODUCT_UPLOAD_DIR, { recursive: true });
+    fs.copyFileSync(source, target);
+  }
+  return `/uploads/products/${fileName}`;
+}
+
+async function ensureImage(client, productId, fileName) {
+  const url = installImage(fileName);
+  // Eski demo placeholder görsellerini kaldır.
+  await client.query(
+    "DELETE FROM product_images WHERE product_id=$1 AND url LIKE 'https://placehold.co/%'",
+    [productId]
+  );
   const existing = await client.query('SELECT id FROM product_images WHERE product_id=$1 AND url=$2', [productId, url]);
   if (existing.rows.length) return false;
   await client.query(
