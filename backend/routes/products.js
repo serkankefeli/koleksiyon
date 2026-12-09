@@ -171,6 +171,42 @@ router.post('/', authenticate, requireAdmin, async (req, res) => {
   }
 });
 
+// Ürünlerin vitrin sırasını toplu kaydeder: { productIds: [...] } (tüm ürünler, istenen sırada).
+// Sıra 1'den başlar; sonradan eklenen ürünler 0 ile en üstte (en yeni) görünür.
+router.put('/order', authenticate, requireAdmin, async (req, res) => {
+  const ids = req.body?.productIds;
+  if (!Array.isArray(ids) || !ids.length || ids.length > 5000 ||
+      !ids.every(id => typeof id === 'string' && id.length > 0 && id.length <= 64) ||
+      new Set(ids).size !== ids.length) {
+    return res.status(400).json({ message: 'Geçersiz sıralama listesi.' });
+  }
+  let client;
+  try {
+    client = await pool.connect();
+    await client.query('BEGIN');
+    const { rows } = await client.query('SELECT id FROM products');
+    const known = new Set(rows.map(row => row.id));
+    if (rows.length !== ids.length || !ids.every(id => known.has(id))) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ message: 'Liste tüm ürünleri içermelidir. Sayfayı yenileyip tekrar deneyin.' });
+    }
+    await client.query(
+      `UPDATE products p SET sort_order = o.position
+         FROM unnest($1::text[]) WITH ORDINALITY AS o(id, position)
+        WHERE p.id = o.id`,
+      [ids]
+    );
+    await client.query('COMMIT');
+    res.json({ message: 'Vitrin sırası kaydedildi.' });
+  } catch (err) {
+    if (client) await client.query('ROLLBACK').catch(() => {});
+    console.error('Product order error:', err.message);
+    res.status(500).json({ message: 'Sunucu hatası.' });
+  } finally {
+    client?.release();
+  }
+});
+
 router.put('/:id', authenticate, requireAdmin, async (req, res) => {
   try {
     const { rows: existing } = await pool.query('SELECT * FROM products WHERE id=$1', [req.params.id]);

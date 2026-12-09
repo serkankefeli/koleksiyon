@@ -140,11 +140,60 @@ export class AdminDashboardPage implements OnInit {
       <div class="admin-product-search"><app-icon name="search" [size]="18" /><input [(ngModel)]="search" placeholder="Ürün adı, kategori veya SKU ara"><button type="button" (click)="search=''">Temizle</button></div>
       <select class="input" [(ngModel)]="category"><option value="">Tüm kategoriler</option>@for (name of categories; track name) { <option [value]="name">{{ name }}</option> }</select>
       <select class="input" [(ngModel)]="status"><option value="">Tüm durumlar</option><option value="active">Aktif</option><option value="inactive">Pasif</option><option value="low">Düşük stok</option><option value="out">Stokta yok</option></select>
+      <select class="input" [(ngModel)]="sort" aria-label="Sıralama">
+        <option value="store">Vitrin sırası</option><option value="newest">En yeni</option><option value="name">Ada göre (A–Z)</option>
+        <option value="price-asc">Fiyat (artan)</option><option value="price-desc">Fiyat (azalan)</option><option value="stock-asc">Stok (azdan çoğa)</option>
+      </select>
+      <div class="admin-view-toggle" role="group" aria-label="Görünüm">
+        <button type="button" [class.active]="view === 'list'" (click)="setView('list')" aria-label="Liste görünümü" title="Liste"><app-icon name="list" [size]="17" /></button>
+        <button type="button" [class.active]="view === 'grid'" (click)="setView('grid')" aria-label="Kart görünümü" title="Kart"><app-icon name="grid" [size]="17" /></button>
+      </div>
       <button type="button" class="btn secondary" (click)="load()" [disabled]="loading"><app-icon name="refresh" [size]="16" /> Yenile</button>
     </section>
     <div class="admin-product-result-head"><span><strong>{{ filteredItems.length }}</strong> ürün gösteriliyor</span>@if (search || category || status) { <button type="button" (click)="clearFilters()">Filtreleri Temizle</button> }</div>
+    @if (view === 'list' && !loading && filteredItems.length) {
+      <p class="admin-order-hint">@if (canReorder) { ↑ ↓ ile vitrindeki “Önerilen sıralama”yı değiştirebilirsiniz; her değişiklik hemen kaydedilir. Yeni eklenen ürünler en üstte görünür. }
+        @else { Vitrin sırasını değiştirmek için sıralamayı “Vitrin sırası” yapın ve filtreleri temizleyin. }</p>
+    }
     @if (loading) {
       <div class="admin-product-grid">@for (_ of [1,2,3]; track $index) { <div class="card admin-product-skeleton"><span></span><i></i><i></i></div> }</div>
+    } @else if (view === 'list') {
+      <div class="card admin-product-list">
+        @for (item of filteredItems; track item.id; let i = $index, last = $last) {
+          <div class="admin-product-row" [class.inactive]="!item.active">
+            <div class="admin-row-order">
+              @if (canReorder) {
+                <button type="button" (click)="moveProduct(i, -1)" [disabled]="i === 0 || ordering" aria-label="Yukarı taşı"><app-icon name="arrow-up" [size]="15" /></button>
+                <span>{{ i + 1 }}</span>
+                <button type="button" (click)="moveProduct(i, 1)" [disabled]="last || ordering" aria-label="Aşağı taşı"><app-icon name="arrow-down" [size]="15" /></button>
+              } @else { <span>{{ i + 1 }}</span> }
+            </div>
+            <a class="admin-row-thumb" [routerLink]="['/admin/urunler', item.id]">
+              @if (primaryImage(item)) { <img [src]="primaryImage(item)" [alt]="item.name" loading="lazy"> } @else { <span>✦</span> }
+            </a>
+            <div class="admin-row-main">
+              <a [routerLink]="['/admin/urunler', item.id]"><strong>{{ item.name }}</strong></a>
+              <small>{{ item.categoryName || 'Kategorisiz' }} · {{ item.variants?.length || 0 }} varyant · {{ (item.images || []).length }} medya</small>
+              @if (item.isCampaign || item.featured || item.isNew) {
+                <div class="admin-row-flags">
+                  @if (item.isCampaign) { <span class="badge danger">Kampanya</span> }
+                  @if (item.featured) { <span class="badge brand">Öne Çıkan</span> }
+                  @if (item.isNew) { <span class="badge info">Yeni</span> }
+                </div>
+              }
+            </div>
+            <div class="admin-row-status"><span [class]="item.active ? 'badge success' : 'badge warning'">{{ item.active ? 'Aktif' : 'Pasif' }}</span></div>
+            <div class="admin-row-price">{{ priceLabel(item) }}</div>
+            <div class="admin-row-stock" [class.danger]="stock(item) <= 0" [class.warning]="stock(item) > 0 && stock(item) <= 5">{{ stock(item) }} adet</div>
+            <div class="admin-row-actions">
+              <a [routerLink]="['/admin/urunler', item.id]" class="btn secondary sm"><app-icon name="edit" [size]="15" /> Düzenle</a>
+              <button type="button" class="admin-product-delete" (click)="remove(item)" aria-label="Ürünü sil"><app-icon name="trash" [size]="16" /></button>
+            </div>
+          </div>
+        } @empty {
+          <div class="admin-product-empty"><app-icon name="package" [size]="34" /><h2>Ürün bulunamadı</h2><p>Arama ölçütlerini değiştirin veya yeni bir ürün ekleyin.</p><button type="button" class="btn secondary" (click)="clearFilters()">Filtreleri Temizle</button></div>
+        }
+      </div>
     } @else {
       <div class="admin-product-grid">
         @for (item of filteredItems; track item.id) {
@@ -187,6 +236,40 @@ export class AdminDashboardPage implements OnInit {
 })
 export class AdminProductsPage implements OnInit {
   items: any[] = []; search = ''; category = ''; status = ''; loading = true; error = ''; readonly money = money;
+  sort = 'store'; ordering = false;
+  view: 'list' | 'grid' = (typeof localStorage !== 'undefined' && localStorage.getItem('adminProductView') === 'grid') ? 'grid' : 'list';
+  setView(view: 'list' | 'grid') { this.view = view; try { localStorage.setItem('adminProductView', view); } catch {} }
+  get canReorder() { return this.sort === 'store' && !this.search.trim() && !this.category && !this.status; }
+  private minPrice(item: any) { const prices = (item.variants || []).map((variant: any) => Number(variant.price)).filter(Number.isFinite); return prices.length ? Math.min(...prices) : Infinity; }
+  private sortItems(list: any[]) {
+    const sorted = [...list];
+    switch (this.sort) {
+      case 'newest': return sorted.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+      case 'name': return sorted.sort((a, b) => String(a.name).localeCompare(String(b.name), 'tr'));
+      case 'price-asc': return sorted.sort((a, b) => this.minPrice(a) - this.minPrice(b));
+      case 'price-desc': return sorted.sort((a, b) => (this.minPrice(b) === Infinity ? -1 : this.minPrice(b)) - (this.minPrice(a) === Infinity ? -1 : this.minPrice(a)));
+      case 'stock-asc': return sorted.sort((a, b) => this.stock(a) - this.stock(b));
+      default: return sorted; // Vitrin sırası: sunucudan gelen sıra
+    }
+  }
+  async moveProduct(index: number, step: number) {
+    const target = index + step;
+    if (!this.canReorder || target < 0 || target >= this.items.length) return;
+    const previous = this.items;
+    const next = [...this.items];
+    [next[index], next[target]] = [next[target], next[index]];
+    this.items = next; this.ordering = true; this.error = '';
+    this.cdr.detectChanges();
+    try {
+      await firstValueFrom(this.api.put('/products/order', { productIds: next.map(item => item.id) }));
+    } catch (error: any) {
+      this.items = previous;
+      this.error = error?.error?.message || 'Vitrin sırası kaydedilemedi.';
+    } finally {
+      this.ordering = false;
+      this.cdr.detectChanges();
+    }
+  }
   constructor(private readonly api: ApiService, private readonly cdr: ChangeDetectorRef) {}
   async ngOnInit() { await this.load(); }
   get categories() { return [...new Set(this.items.map(item => item.categoryName).filter(Boolean))].sort((a, b) => String(a).localeCompare(String(b), 'tr')); }
@@ -195,13 +278,13 @@ export class AdminProductsPage implements OnInit {
   get lowStockCount() { return this.items.filter(item => this.stock(item) <= 5).length; }
   get filteredItems() {
     const query = this.search.trim().toLocaleLowerCase('tr-TR');
-    return this.items.filter(item => {
+    return this.sortItems(this.items.filter(item => {
       const matchesSearch = !query || `${item.name} ${item.categoryName || ''} ${(item.variants || []).map((variant: any) => variant.sku).join(' ')}`.toLocaleLowerCase('tr-TR').includes(query);
       const matchesCategory = !this.category || item.categoryName === this.category;
       const totalStock = this.stock(item);
       const matchesStatus = !this.status || (this.status === 'active' && item.active) || (this.status === 'inactive' && !item.active) || (this.status === 'low' && totalStock > 0 && totalStock <= 5) || (this.status === 'out' && totalStock <= 0);
       return matchesSearch && matchesCategory && matchesStatus;
-    });
+    }));
   }
   stock(item: any) { return (item.variants || []).reduce((total: number, variant: any) => total + Number(variant.stock || 0), 0); }
   primaryImage(item: any) { const images = (item.images || []).filter((media: any) => media.mediaType !== 'video'); return (images.find((media: any) => media.isPrimary) || images[0])?.url || ''; }
