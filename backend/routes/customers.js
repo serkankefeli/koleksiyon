@@ -16,6 +16,100 @@ function mapAddress(a) {
 }
 
 // ─── Profil ────────────────────────────────────────────────────────────────
+router.get('/dashboard', async (req, res) => {
+  try {
+    const customerId = req.user.id;
+    const [summaryResult, couponsResult, campaignsResult, recommendationsResult] = await Promise.all([
+      pool.query(
+        `SELECT
+           (SELECT COUNT(*)::int FROM orders WHERE customer_id=$1) AS order_count,
+           (SELECT COUNT(*)::int FROM orders WHERE customer_id=$1 AND payment_status='paid') AS paid_order_count,
+           (SELECT COUNT(*)::int FROM wishlist_items WHERE customer_id=$1) AS wishlist_count,
+           (SELECT COUNT(*)::int FROM customer_addresses WHERE customer_id=$1) AS address_count`,
+        [customerId]
+      ),
+      pool.query(
+        `SELECT c.code, c.type, c.value, c.min_subtotal, c.expires_at
+         FROM coupons c
+         WHERE c.active=true
+           AND (
+             c.scope='public'
+             OR EXISTS (
+               SELECT 1 FROM coupon_assignments ca
+               WHERE ca.coupon_id=c.id AND ca.customer_id=$1
+             )
+           )
+           AND (starts_at IS NULL OR starts_at <= NOW())
+           AND (expires_at IS NULL OR expires_at > NOW())
+           AND (max_uses IS NULL OR used_count < max_uses)
+         ORDER BY expires_at ASC NULLS LAST, created_at DESC
+         LIMIT 6`,
+        [customerId]
+      ),
+      pool.query(
+        `${CATALOG_QUERY}
+         WHERE p.active=true AND p.is_campaign=true
+         ORDER BY p.sort_order ASC, p.created_at DESC
+         LIMIT 4`
+      ),
+      pool.query(
+        `${CATALOG_QUERY}
+         WHERE p.active=true
+           AND p.id NOT IN (SELECT product_id FROM wishlist_items WHERE customer_id=$1)
+           AND p.category_id IN (
+             SELECT p2.category_id
+             FROM wishlist_items w
+             JOIN products p2 ON p2.id=w.product_id
+             WHERE w.customer_id=$1 AND p2.category_id IS NOT NULL
+             UNION
+             SELECT p3.category_id
+             FROM orders o
+             JOIN order_items oi ON oi.order_id=o.id
+             JOIN product_variants pv ON pv.id=oi.variant_id
+             JOIN products p3 ON p3.id=pv.product_id
+             WHERE o.customer_id=$1 AND o.payment_status='paid' AND p3.category_id IS NOT NULL
+           )
+         ORDER BY p.featured DESC, p.is_new DESC, p.created_at DESC
+         LIMIT 4`,
+        [customerId]
+      ),
+    ]);
+
+    let recommendations = recommendationsResult.rows;
+    if (!recommendations.length) {
+      const fallback = await pool.query(
+        `${CATALOG_QUERY}
+         WHERE p.active=true
+         ORDER BY p.featured DESC, p.is_new DESC, p.created_at DESC
+         LIMIT 4`
+      );
+      recommendations = fallback.rows;
+    }
+
+    const summary = summaryResult.rows[0];
+    res.json({
+      summary: {
+        orderCount: summary.order_count,
+        paidOrderCount: summary.paid_order_count,
+        wishlistCount: summary.wishlist_count,
+        addressCount: summary.address_count,
+      },
+      coupons: couponsResult.rows.map(coupon => ({
+        code: coupon.code,
+        type: coupon.type,
+        value: Number(coupon.value),
+        minSubtotal: Number(coupon.min_subtotal),
+        expiresAt: coupon.expires_at,
+      })),
+      campaigns: campaignsResult.rows.map(mapCatalogProduct),
+      recommendations: recommendations.map(mapCatalogProduct),
+    });
+  } catch (err) {
+    console.error('Customer dashboard GET error:', err.message);
+    res.status(500).json({ message: 'Müşteri paneli yüklenemedi.' });
+  }
+});
+
 router.get('/profile', async (req, res) => {
   const { rows } = await pool.query('SELECT * FROM users WHERE id=$1', [req.user.id]);
   if (!rows.length) return res.status(404).json({ message: 'Kullanıcı bulunamadı.' });
@@ -43,7 +137,7 @@ router.put('/profile/password', async (req, res) => {
   try {
     const { currentPassword, newPassword } = req.body;
     if (!currentPassword || !newPassword) return res.status(400).json({ message: 'Mevcut ve yeni şifre zorunludur.' });
-    if (newPassword.length < 6) return res.status(400).json({ message: 'Yeni şifre en az 6 karakter olmalıdır.' });
+    if (newPassword.length < 8) return res.status(400).json({ message: 'Yeni şifre en az 8 karakter olmalıdır.' });
 
     const { rows } = await pool.query('SELECT * FROM users WHERE id=$1', [req.user.id]);
     const match = await bcrypt.compare(currentPassword, rows[0].password);
@@ -127,6 +221,9 @@ function mapOrder(o) {
     subtotal: Number(o.subtotal), shippingFee: Number(o.shipping_fee), discountAmount: Number(o.discount_amount),
     total: Number(o.total), couponCode: o.coupon_code,
     paymentStatus: o.payment_status, fulfillmentStatus: o.fulfillment_status,
+    carrier: o.carrier, trackingNumber: o.tracking_number, trackingUrl: o.tracking_url,
+    shipmentStatus: o.shipment_status || 'pending',
+    shippedAt: o.shipped_at, deliveredAt: o.delivered_at,
     createdAt: o.created_at, paidAt: o.paid_at,
   };
 }
@@ -140,13 +237,23 @@ router.get('/orders/:id', async (req, res) => {
   const { rows } = await pool.query('SELECT * FROM orders WHERE id=$1 AND customer_id=$2', [req.params.id, req.user.id]);
   if (!rows.length) return res.status(404).json({ message: 'Sipariş bulunamadı.' });
 
-  const { rows: items } = await pool.query('SELECT * FROM order_items WHERE order_id=$1', [req.params.id]);
+  const [{ rows: items }, { rows: shipmentEvents }] = await Promise.all([
+    pool.query('SELECT * FROM order_items WHERE order_id=$1', [req.params.id]),
+    pool.query('SELECT * FROM shipment_events WHERE order_id=$1 ORDER BY occurred_at DESC, id DESC', [req.params.id]),
+  ]);
   res.json({
     ...mapOrder(rows[0]),
     shippingAddress: rows[0].shipping_address, shippingCity: rows[0].shipping_city, shippingDistrict: rows[0].shipping_district,
     items: items.map(i => ({
       productName: i.product_name, variantLabel: i.variant_label, sku: i.sku,
       unitPrice: Number(i.unit_price), quantity: i.quantity, lineTotal: Number(i.line_total),
+    })),
+    shipmentEvents: shipmentEvents.map(event => ({
+      id: event.id,
+      status: event.status,
+      description: event.description,
+      location: event.location,
+      occurredAt: event.occurred_at,
     })),
   });
 });

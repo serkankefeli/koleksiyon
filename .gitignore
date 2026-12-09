@@ -4,5 +4,8 @@ dist/
 backend/uploads/*
 !backend/uploads/.gitkeep
 *.log
+backups/
+*.dump
+frontend/.angular/
 .DS_Store
 .idea/

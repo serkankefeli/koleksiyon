@@ -16,15 +16,37 @@ function mapReturn(row) {
     reason: row.reason,
     status: row.status,
     adminNote: row.admin_note,
+    orderTotal: row.order_total != null ? Number(row.order_total) : null,
+    paymentStatus: row.payment_status,
+    fulfillmentStatus: row.fulfillment_status,
+    refundStatus: row.refund_status || 'none',
+    refundAmount: row.refund_amount != null ? Number(row.refund_amount) : null,
+    refundedAt: row.refunded_at,
+    customerPhone: row.customer_phone,
+    shippingAddress: row.shipping_address,
+    shippingCity: row.shipping_city,
+    shippingDistrict: row.shipping_district,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
 }
 
+function canTransitionReturn(current, next) {
+  const transitions = {
+    pending: new Set(['pending', 'approved', 'rejected']),
+    approved: new Set(['approved', 'completed', 'rejected']),
+    rejected: new Set(['rejected']),
+    completed: new Set(['completed']),
+  };
+  return transitions[current]?.has(next) === true;
+}
+
 router.get('/mine', requireCustomer, async (req, res) => {
   try {
     const { rows } = await pool.query(
-      `SELECT rr.*, o.order_number, o.customer_name, o.customer_email
+      `SELECT rr.*, o.order_number, o.customer_name, o.customer_email,
+              o.total AS order_total, o.payment_status, o.fulfillment_status,
+              o.refund_status, o.refund_amount, o.refunded_at
        FROM return_requests rr
        JOIN orders o ON o.id=rr.order_id
        WHERE rr.customer_id=$1
@@ -101,7 +123,9 @@ router.get('/', requireAdmin, async (req, res) => {
     const where = status ? 'WHERE rr.status=$1' : '';
     if (status) params.push(status);
     const { rows } = await pool.query(
-      `SELECT rr.*, o.order_number, o.customer_name, o.customer_email
+      `SELECT rr.*, o.order_number, o.customer_name, o.customer_email,
+              o.customer_phone, o.total AS order_total, o.payment_status,
+              o.fulfillment_status, o.refund_status, o.refund_amount, o.refunded_at
        FROM return_requests rr
        JOIN orders o ON o.id=rr.order_id
        ${where}
@@ -115,22 +139,91 @@ router.get('/', requireAdmin, async (req, res) => {
   }
 });
 
+router.get('/:id', requireAdmin, async (req, res) => {
+  try {
+    const { rows } = await pool.query(
+      `SELECT rr.*, o.order_number, o.customer_name, o.customer_email,
+              o.customer_phone, o.shipping_address, o.shipping_city, o.shipping_district,
+              o.total AS order_total, o.payment_status, o.fulfillment_status,
+              o.refund_status, o.refund_amount, o.refunded_at
+       FROM return_requests rr
+       JOIN orders o ON o.id=rr.order_id
+       WHERE rr.id=$1`,
+      [req.params.id]
+    );
+    if (!rows.length) return res.status(404).json({ message: 'İade talebi bulunamadı.' });
+    const { rows: items } = await pool.query(
+      `SELECT oi.id, oi.product_name, oi.variant_label, oi.quantity, oi.unit_price, oi.line_total,
+              oi.variant_id, pi.url AS image_url
+       FROM order_items oi
+       LEFT JOIN LATERAL (
+         SELECT url FROM product_images
+         WHERE product_id=oi.product_id AND media_type='image'
+         ORDER BY is_primary DESC, sort_order ASC LIMIT 1
+       ) pi ON true
+       WHERE oi.order_id=$1
+       ORDER BY oi.id`,
+      [rows[0].order_id]
+    );
+    res.json({
+      ...mapReturn(rows[0]),
+      items: items.map(item => ({
+        id: item.id,
+        productName: item.product_name,
+        variantLabel: item.variant_label,
+        quantity: item.quantity,
+        unitPrice: Number(item.unit_price),
+        lineTotal: Number(item.line_total),
+        variantId: item.variant_id,
+        imageUrl: item.image_url,
+      })),
+    });
+  } catch (err) {
+    console.error('Admin return detail GET error:', err.message);
+    res.status(500).json({ message: 'İade talebi detayı yüklenemedi.' });
+  }
+});
+
 router.put('/:id', requireAdmin, async (req, res) => {
   const allowed = new Set(['pending', 'approved', 'rejected', 'completed']);
   const status = req.body.status;
+  const adminNote = String(req.body.adminNote || '').trim().slice(0, 1000);
   if (!allowed.has(status)) return res.status(400).json({ message: 'Geçersiz iade durumu.' });
 
+  if (status === 'rejected' && adminNote.length < 5) {
+    return res.status(400).json({ message: 'Reddedilen talepler için müşteriye gösterilecek bir açıklama girin.' });
+  }
+
   try {
+    const { rows: currentRows } = await pool.query('SELECT * FROM return_requests WHERE id=$1', [req.params.id]);
+    if (!currentRows.length) return res.status(404).json({ message: 'İade talebi bulunamadı.' });
+    const current = currentRows[0];
+    if (!canTransitionReturn(current.status, status)) {
+      return res.status(409).json({ message: 'Tamamlanmış veya reddedilmiş iade talebi geriye alınamaz.' });
+    }
+    if (status === 'completed') {
+      const { rows: orderStatusRows } = await pool.query(
+        'SELECT payment_status, refund_status FROM orders WHERE id=$1',
+        [current.order_id]
+      );
+      const order = orderStatusRows[0];
+      if (order?.payment_status !== 'refunded' && order?.refund_status !== 'completed') {
+        return res.status(409).json({ message: 'Talebi tamamlamadan önce ödeme iadesini sonuçlandırın.' });
+      }
+    }
     const { rows } = await pool.query(
       `UPDATE return_requests
        SET status=$2, admin_note=$3, updated_at=NOW()
        WHERE id=$1
        RETURNING *`,
-      [req.params.id, status, String(req.body.adminNote || '').trim().slice(0, 1000)]
+      [req.params.id, status, adminNote]
     );
     if (!rows.length) return res.status(404).json({ message: 'İade talebi bulunamadı.' });
     const { rows: orderRows } = await pool.query(
-      'SELECT order_number, customer_name, customer_email FROM orders WHERE id=$1',
+      `SELECT order_number, customer_name, customer_email, customer_phone,
+              total AS order_total, payment_status, fulfillment_status,
+              refund_status, refund_amount, refunded_at
+       FROM orders WHERE id=$1`,
       [rows[0].order_id]
     );
     res.json(mapReturn({ ...rows[0], ...orderRows[0] }));
@@ -141,3 +234,4 @@ router.put('/:id', requireAdmin, async (req, res) => {
 });
 
 module.exports = router;
+module.exports._test = { canTransitionReturn };

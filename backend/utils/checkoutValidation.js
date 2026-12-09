@@ -4,13 +4,13 @@ function text(value) {
   return typeof value === 'string' ? value.trim() : '';
 }
 
-function validateCheckoutPayload(body) {
-  if (!Array.isArray(body?.items) || body.items.length === 0 || body.items.length > 100) {
+function validateCartItems(items) {
+  if (!Array.isArray(items) || items.length === 0 || items.length > 100) {
     return { error: 'Sepet boş veya geçersiz.' };
   }
 
   const quantities = new Map();
-  for (const item of body.items) {
+  for (const item of items) {
     const variantId = text(item?.variantId);
     const rawQty = item?.qty;
     const qty = Number(rawQty);
@@ -21,6 +21,12 @@ function validateCheckoutPayload(body) {
     if (combined > 20) return { error: 'Tek bir varyanttan en fazla 20 adet alınabilir.' };
     quantities.set(variantId, combined);
   }
+  return { value: [...quantities].map(([variantId, qty]) => ({ variantId, qty })) };
+}
+
+function validateCheckoutPayload(body) {
+  const itemsValidation = validateCartItems(body?.items);
+  if (itemsValidation.error) return { error: itemsValidation.error };
 
   const customer = {
     name: text(body.customer?.name),
@@ -37,7 +43,7 @@ function validateCheckoutPayload(body) {
     district: text(body.shipping?.district),
   };
   if (shipping.address.length < 10 || shipping.address.length > 500) return { error: 'Teslimat adresi geçersiz.' };
-  if (shipping.city.length < 2 || shipping.city.length > 100 || shipping.district.length > 100) {
+  if (shipping.city.length < 2 || shipping.city.length > 100 || shipping.district.length < 2 || shipping.district.length > 100) {
     return { error: 'Şehir veya ilçe bilgisi geçersiz.' };
   }
 
@@ -48,7 +54,7 @@ function validateCheckoutPayload(body) {
 
   return {
     value: {
-      items: [...quantities].map(([variantId, qty]) => ({ variantId, qty })),
+      items: itemsValidation.value,
       customer,
       shipping,
       note,
@@ -57,4 +63,4 @@ function validateCheckoutPayload(body) {
   };
 }
 
-module.exports = { validateCheckoutPayload };
+module.exports = { validateCheckoutPayload, validateCartItems };

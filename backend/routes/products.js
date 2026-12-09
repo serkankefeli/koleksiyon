@@ -1,12 +1,13 @@
 const express = require('express');
 const router = express.Router();
-const fs = require('fs');
 const path = require('path');
 const multer = require('multer');
-const { v4: uuidv4 } = require('uuid');
 const { authenticate, requireAdmin } = require('../middleware/auth');
 const pool = require('../db');
 const { notifyStockAvailability } = require('../services/stockNotification');
+const detectMediaFile = require('../utils/detectMediaFile');
+const { storeMedia, deleteMedia } = require('../services/mediaStorage');
+const { parseShippingExtraFee } = require('../services/shippingFee');
 
 function validateVariantInput(variant, partial = false) {
   if ((!partial || variant.sku !== undefined) && (typeof variant.sku !== 'string' || !variant.sku.trim() || variant.sku.length > 100)) {
@@ -34,29 +35,25 @@ function slugify(name) {
 }
 
 // ─── Multer setup (çoklu ürün görseli yükleme) ────────────────────────────────
-const uploadsDir = path.join(__dirname, '../uploads/products');
-if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
 const ALLOWED_MIMES = {
-  'image/jpeg': '.jpg',
-  'image/png': '.png',
-  'image/webp': '.webp',
-  'image/gif': '.gif',
+  'image/jpeg': { extension: '.jpg', mediaType: 'image', contentType: 'image/jpeg' },
+  'image/png': { extension: '.png', mediaType: 'image', contentType: 'image/png' },
+  'image/webp': { extension: '.webp', mediaType: 'image', contentType: 'image/webp' },
+  'video/mp4': { extension: '.mp4', mediaType: 'video', contentType: 'video/mp4' },
+  'video/webm': { extension: '.webm', mediaType: 'video', contentType: 'video/webm' },
 };
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => cb(null, uploadsDir),
-  filename: (req, file, cb) => {
-    const ext = ALLOWED_MIMES[file.mimetype.toLowerCase()] || '.jpg';
-    cb(null, `${req.params.id}-${uuidv4()}${ext}`);
-  },
-});
 const upload = multer({
-  storage,
-  limits: { fileSize: 5 * 1024 * 1024, files: 10 },
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 50 * 1024 * 1024, files: 10 },
   fileFilter: (req, file, cb) => {
     const mime = file.mimetype.toLowerCase();
     const ext = path.extname(file.originalname).toLowerCase();
-    if (ALLOWED_MIMES[mime] && Object.values(ALLOWED_MIMES).includes(ext)) cb(null, true);
-    else cb(new Error('Sadece JPG/PNG/WEBP/GIF görseller yüklenebilir.'));
+    const allowed = ALLOWED_MIMES[mime];
+    const extensionMatches = allowed && (
+      allowed.extension === ext || (allowed.extension === '.jpg' && ext === '.jpeg')
+    );
+    if (extensionMatches) cb(null, true);
+    else cb(new Error('Sadece JPG, PNG, WEBP, MP4 veya WEBM dosyaları yüklenebilir.'));
   },
 });
 
@@ -72,7 +69,10 @@ function mapVariant(v) {
 }
 function mapImage(i) {
   if (!i) return null;
-  return { id: i.id, productId: i.product_id, variantId: i.variant_id, url: i.url, sortOrder: i.sort_order, isPrimary: i.is_primary };
+  return {
+    id: i.id, productId: i.product_id, variantId: i.variant_id, url: i.url,
+    mediaType: i.media_type || 'image', sortOrder: i.sort_order, isPrimary: i.is_primary,
+  };
 }
 function mapProduct(r) {
   return {
@@ -80,6 +80,7 @@ function mapProduct(r) {
     name: r.name, slug: r.slug, description: r.description,
     attributes: r.attributes || [],
     featured: r.featured, isNew: r.is_new, isCampaign: r.is_campaign, active: r.active, sortOrder: r.sort_order,
+    shippingExtraFee: Number(r.shipping_extra_fee || 0),
     createdAt: r.created_at, updatedAt: r.updated_at,
     variants: (r.variants || []).filter(Boolean).map(mapVariant),
     images: (r.images || []).filter(Boolean).map(mapImage),
@@ -128,6 +129,8 @@ router.get('/:id', authenticate, requireAdmin, async (req, res) => {
 router.post('/', authenticate, requireAdmin, async (req, res) => {
   const { name, categoryId, description, attributes, featured, isNew, isCampaign, sortOrder, variants } = req.body;
   if (!name) return res.status(400).json({ message: 'Ürün adı zorunludur.' });
+  const shippingExtra = parseShippingExtraFee(req.body.shippingExtraFee);
+  if (shippingExtra.error) return res.status(400).json({ message: shippingExtra.error });
   if (!Array.isArray(variants) || variants.length === 0)
     return res.status(400).json({ message: 'En az bir varyant (SKU/fiyat/stok) girilmelidir.' });
   for (const v of variants) {
@@ -139,10 +142,10 @@ router.post('/', authenticate, requireAdmin, async (req, res) => {
   try {
     await client.query('BEGIN');
     const { rows: pRows } = await client.query(
-      `INSERT INTO products (category_id, name, slug, description, attributes, featured, is_new, is_campaign, sort_order)
-       VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9) RETURNING *`,
+      `INSERT INTO products (category_id, name, slug, description, attributes, featured, is_new, is_campaign, sort_order, shipping_extra_fee)
+       VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9,$10) RETURNING *`,
       [categoryId || null, name, slugify(name), description || '', JSON.stringify(attributes || []),
-       !!featured, !!isNew, !!isCampaign, sortOrder || 0]
+       !!featured, !!isNew, !!isCampaign, sortOrder || 0, shippingExtra.value || 0]
     );
     const product = pRows[0];
 
@@ -173,6 +176,8 @@ router.put('/:id', authenticate, requireAdmin, async (req, res) => {
     if (!existing.length) return res.status(404).json({ message: 'Ürün bulunamadı.' });
 
     const { name, categoryId, description, attributes, featured, isNew, isCampaign, active, sortOrder } = req.body;
+    const shippingExtra = parseShippingExtraFee(req.body.shippingExtraFee);
+    if (shippingExtra.error) return res.status(400).json({ message: shippingExtra.error });
     const sets = ['updated_at=NOW()'];
     const vals = [];
     let idx = 1;
@@ -190,6 +195,7 @@ router.put('/:id', authenticate, requireAdmin, async (req, res) => {
     if (isCampaign !== undefined)  { sets.push(`is_campaign=$${idx++}`); vals.push(!!isCampaign); }
     if (active !== undefined)      { sets.push(`active=$${idx++}`);      vals.push(!!active); }
     if (sortOrder !== undefined)   { sets.push(`sort_order=$${idx++}`);  vals.push(sortOrder); }
+    if (shippingExtra.value !== undefined) { sets.push(`shipping_extra_fee=$${idx++}`); vals.push(shippingExtra.value); }
 
     vals.push(req.params.id);
     await pool.query(`UPDATE products SET ${sets.join(', ')} WHERE id=$${idx}`, vals);
@@ -209,9 +215,9 @@ router.delete('/:id', authenticate, requireAdmin, async (req, res) => {
 
     const { rows: imgRows } = await pool.query('SELECT url FROM product_images WHERE product_id=$1', [req.params.id]);
     await pool.query('DELETE FROM products WHERE id=$1', [req.params.id]);
-    imgRows.forEach(r => {
-      const filePath = path.join(__dirname, '..', r.url.replace(/^\/+/, ''));
-      fs.unlink(filePath, () => {});
+    const cleanup = await Promise.allSettled(imgRows.map(row => deleteMedia(row.url)));
+    cleanup.filter(result => result.status === 'rejected').forEach(result => {
+      console.error('Product media cleanup error:', result.reason?.message);
     });
     res.json({ message: 'Silindi.' });
   } catch (err) {
@@ -292,24 +298,73 @@ router.delete('/:id/variants/:variantId', authenticate, requireAdmin, async (req
 });
 
 // ─── Görsel yükleme (çoklu, ürün geneli veya varyanta özel) ────────────────────
-router.post('/:id/images', authenticate, requireAdmin, upload.array('images', 10), async (req, res) => {
+router.post(
+  '/:id/images',
+  authenticate,
+  requireAdmin,
+  upload.fields([{ name: 'media', maxCount: 10 }, { name: 'images', maxCount: 10 }]),
+  async (req, res) => {
+  const files = [...(req.files?.media || []), ...(req.files?.images || [])];
+  let client;
+  const storedMedia = [];
   try {
-    if (!req.files || !req.files.length) return res.status(400).json({ message: 'Dosya yüklenmedi.' });
+    if (!files.length) return res.status(400).json({ message: 'Dosya yüklenmedi.' });
+    if (files.reduce((total, file) => total + file.size, 0) > 100 * 1024 * 1024) {
+      return res.status(400).json({ message: 'Tek istekte en fazla 100 MB medya yüklenebilir.' });
+    }
     const variantId = req.body.variantId || null;
 
+    const verified = files.map(file => {
+      const detected = detectMediaFile(file.buffer.subarray(0, 32));
+      const expected = ALLOWED_MIMES[file.mimetype.toLowerCase()];
+      const sizeLimit = detected?.mediaType === 'video' ? 50 * 1024 * 1024 : 8 * 1024 * 1024;
+      if (!detected || !expected || detected.extension !== expected.extension ||
+          detected.mediaType !== expected.mediaType || file.size > sizeLimit) {
+        throw Object.assign(new Error('Geçersiz ürün medya dosyası.'), { statusCode: 400 });
+      }
+      return { file, detected };
+    });
+
+    client = await pool.connect();
+    await client.query('BEGIN');
+    if (variantId) {
+      const variantCheck = await client.query(
+        'SELECT 1 FROM product_variants WHERE id=$1 AND product_id=$2',
+        [variantId, req.params.id]
+      );
+      if (!variantCheck.rowCount) {
+        throw Object.assign(new Error('Seçilen varyant bu ürüne ait değil.'), { statusCode: 400 });
+      }
+    }
+
     const inserted = [];
-    for (const file of req.files) {
-      const url = `/uploads/products/${file.filename}`;
-      const { rows } = await pool.query(
-        `INSERT INTO product_images (product_id, variant_id, url) VALUES ($1,$2,$3) RETURNING *`,
-        [req.params.id, variantId, url]
+    for (const { file, detected } of verified) {
+      const stored = await storeMedia({
+        buffer: file.buffer,
+        category: 'products',
+        extension: detected.extension,
+        contentType: ALLOWED_MIMES[file.mimetype.toLowerCase()].contentType,
+        filenamePrefix: req.params.id,
+      });
+      storedMedia.push(stored);
+      const { rows } = await client.query(
+        `INSERT INTO product_images (product_id, variant_id, url, media_type)
+         VALUES ($1,$2,$3,$4) RETURNING *`,
+        [req.params.id, variantId, stored.url, detected.mediaType]
       );
       inserted.push(mapImage(rows[0]));
     }
+    await client.query('COMMIT');
     res.status(201).json(inserted);
   } catch (err) {
+    if (client) await client.query('ROLLBACK').catch(() => {});
+    await Promise.allSettled(storedMedia.map(item => deleteMedia(item.url)));
     console.error('Image upload error:', err.message);
-    res.status(500).json({ message: err.message || 'Sunucu hatası.' });
+    res.status(err.statusCode || 500).json({
+      message: err.statusCode ? err.message : 'Medya dosyaları yüklenemedi.',
+    });
+  } finally {
+    client?.release();
   }
 });
 
@@ -345,8 +400,9 @@ router.delete('/:id/images/:imageId', authenticate, requireAdmin, async (req, re
     if (!rows.length) return res.status(404).json({ message: 'Görsel bulunamadı.' });
 
     await pool.query('DELETE FROM product_images WHERE id=$1', [req.params.imageId]);
-    const filePath = path.join(__dirname, '..', rows[0].url.replace(/^\/+/, ''));
-    fs.unlink(filePath, () => {});
+    await deleteMedia(rows[0].url).catch(error => {
+      console.error('Deleted product media cleanup error:', error.message);
+    });
     res.json({ message: 'Silindi.' });
   } catch (err) {
     console.error('Image DELETE error:', err.message);
