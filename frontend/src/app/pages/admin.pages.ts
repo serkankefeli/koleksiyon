@@ -243,21 +243,27 @@ export class AdminProductsPage implements OnInit {
       </section>
 
       <section class="card admin-form media-editor">
-        <div class="section-title-row"><div><h2>Fotoğraf ve Videolar</h2><p class="muted">En fazla 10 dosya: fotoğraf 8 MB, video 50 MB. JPG, PNG, WEBP, MP4 veya WEBM.</p></div></div>
+        <div class="section-title-row"><div><h2>Fotoğraf ve Videolar</h2><p class="muted">Ürün başına en fazla 20 dosya, tek seferde 10 dosya. Fotoğraf 8 MB, video 50 MB; JPG, PNG, WEBP, MP4 veya WEBM. İlk fotoğraf otomatik kapak olur; vitrinde de buradaki sırayla gösterilir.</p></div></div>
         @if (!id) {
           <div class="media-save-note">Medya eklemek için önce ürünü kaydedin.</div>
         } @else {
-          <label class="media-upload-box">
+          <label class="media-upload-box" [class.dragging]="dragging"
+                 (dragover)="$event.preventDefault(); dragging = true" (dragleave)="dragging = false" (drop)="dropMedia($event)">
             <input type="file" multiple accept="image/jpeg,image/png,image/webp,video/mp4,video/webm" (change)="uploadMedia($event)" [disabled]="uploading">
             <strong>{{ uploading ? 'Dosyalar yükleniyor...' : 'Fotoğraf veya Video Seç' }}</strong>
-            <span>Birden fazla dosya seçebilirsiniz.</span>
+            <span>Birden fazla dosya seçebilir ya da buraya sürükleyip bırakabilirsiniz. ({{ (form.images || []).length }} / 20)</span>
           </label>
           <div class="admin-media-grid">
-            @for (media of form.images || []; track media.id) {
+            @for (media of form.images || []; track media.id; let i = $index, last = $last) {
               <article class="admin-media-item" [class.primary]="media.isPrimary">
                 <div class="admin-media-preview">
+                  <span class="media-order-badge">{{ i + 1 }}</span>
                   @if (media.mediaType === 'video') { <video [src]="media.url" controls preload="metadata"></video><span class="media-type-badge">VİDEO</span> }
                   @else { <img [src]="media.url" [alt]="form.name"> }
+                </div>
+                <div class="admin-media-order">
+                  <button type="button" class="btn ghost sm" (click)="moveMedia(i, -1)" [disabled]="i === 0 || ordering" aria-label="Öne al">←</button>
+                  <button type="button" class="btn ghost sm" (click)="moveMedia(i, 1)" [disabled]="last || ordering" aria-label="Geri al">→</button>
                 </div>
                 <div class="admin-media-actions">
                   @if (media.mediaType !== 'video') { <button type="button" class="btn ghost sm" (click)="setPrimary(media)" [disabled]="media.isPrimary">{{ media.isPrimary ? 'Kapak Görseli' : 'Kapak Yap' }}</button> }
@@ -275,7 +281,7 @@ export class AdminProductsPage implements OnInit {
 export class AdminProductEditorPage implements OnInit {
   id: string | null; categories: any[] = [];
   form: any = { name: '', categoryId: '', description: '', shippingExtraFee: 0, featured: false, isNew: false, isCampaign: false, active: true, variants: [{ sku: '', price: null, compareAtPrice: null, stock: 0 }], images: [] };
-  error = ''; saved = false; saving = false; loading = true; uploading = false;
+  error = ''; saved = false; saving = false; loading = true; uploading = false; ordering = false; dragging = false;
   constructor(private readonly route: ActivatedRoute, private readonly api: ApiService, private readonly router: Router, private readonly cdr: ChangeDetectorRef) { this.id = route.snapshot.paramMap.get('id'); }
   async ngOnInit() {
     try {
@@ -347,23 +353,50 @@ export class AdminProductEditorPage implements OnInit {
   }
   async uploadMedia(event: Event) {
     const input = event.target as HTMLInputElement;
-    const files = Array.from(input.files || []);
-    if (!this.id || !files.length) return;
-    const data = new FormData();
-    files.forEach(file => data.append('media', file));
-    this.uploading = true; this.error = '';
+    await this.uploadFiles(Array.from(input.files || []));
+    input.value = '';
+  }
+  async dropMedia(event: DragEvent) {
+    event.preventDefault();
+    this.dragging = false;
+    await this.uploadFiles(Array.from(event.dataTransfer?.files || []));
+  }
+  private async uploadFiles(files: File[]) {
+    if (!this.id || !files.length || this.uploading) return;
+    this.error = '';
+    // Sunucu tek istekte 10 dosya kabul ediyor; fazlası sırayla parça parça gönderilir.
+    this.uploading = true;
+    this.cdr.detectChanges();
     try {
-      const uploaded: any[] = await firstValueFrom(this.api.post(`/products/${this.id}/images`, data));
-      this.form.images = [...(this.form.images || []), ...uploaded];
-      if (!this.form.images.some((item: any) => item.isPrimary)) {
-        const firstImage = this.form.images.find((item: any) => item.mediaType !== 'video');
-        if (firstImage) await this.setPrimary(firstImage);
+      for (let start = 0; start < files.length; start += 10) {
+        const data = new FormData();
+        files.slice(start, start + 10).forEach(file => data.append('media', file));
+        const uploaded: any[] = await firstValueFrom(this.api.post(`/products/${this.id}/images`, data));
+        this.form.images = [...(this.form.images || []), ...uploaded];
+        this.cdr.detectChanges();
       }
     } catch (error: any) {
       this.error = error?.error?.message || 'Medya dosyaları yüklenemedi.';
     } finally {
       this.uploading = false;
-      input.value = '';
+      this.cdr.detectChanges();
+    }
+  }
+  async moveMedia(index: number, step: number) {
+    const target = index + step;
+    const images = [...(this.form.images || [])];
+    if (!this.id || target < 0 || target >= images.length) return;
+    const previous = this.form.images;
+    [images[index], images[target]] = [images[target], images[index]];
+    this.form.images = images;
+    this.ordering = true; this.error = '';
+    try {
+      await firstValueFrom(this.api.put(`/products/${this.id}/images/order`, { imageIds: images.map((item: any) => item.id) }));
+    } catch (error: any) {
+      this.form.images = previous;
+      this.error = error?.error?.message || 'Sıralama kaydedilemedi.';
+    } finally {
+      this.ordering = false;
       this.cdr.detectChanges();
     }
   }
@@ -382,6 +415,11 @@ export class AdminProductEditorPage implements OnInit {
     try {
       await firstValueFrom(this.api.delete(`/products/${this.id}/images/${media.id}`));
       this.form.images = this.form.images.filter((item: any) => item.id !== media.id);
+      // Kapak silindiyse sunucu sıradaki fotoğrafı kapak yapar; ekranda da aynısını göster.
+      if (media.isPrimary) {
+        const next = this.form.images.find((item: any) => item.mediaType !== 'video');
+        if (next) next.isPrimary = true;
+      }
       this.cdr.detectChanges();
     } catch (error: any) {
       this.error = error?.error?.message || 'Medya dosyası silinemedi.';

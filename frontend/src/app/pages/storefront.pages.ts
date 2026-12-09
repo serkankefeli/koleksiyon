@@ -259,13 +259,19 @@ export class OrderSummaryComponent implements OnInit {
   template: `
     @if (!product) { <p>Yükleniyor...</p> } @else {
       <div class="product-detail">
-        <section><div class="card product-main-image">
+        <section class="product-gallery" tabindex="0" (keydown.arrowleft)="showImage(-1)" (keydown.arrowright)="showImage(1)"><div class="card product-main-image"
+             (touchstart)="touchStartX = $event.changedTouches[0].clientX" (touchend)="swipe($event)">
           @if (activeImage?.mediaType === 'video') { <video [src]="activeImage.url" controls playsinline preload="metadata"></video> }
-          @else if (activeImage) { <img [src]="activeImage.url" [alt]="product.name"> }
+          @else if (activeImage) { <img [src]="activeImage.url" [alt]="product.name + ' — fotoğraf ' + (activeIndex + 1)"> }
           @else { <span>✦</span> }
+          @if (gallery.length > 1) {
+            <button type="button" class="gallery-nav prev" (click)="showImage(-1)" aria-label="Önceki fotoğraf">‹</button>
+            <button type="button" class="gallery-nav next" (click)="showImage(1)" aria-label="Sonraki fotoğraf">›</button>
+            <span class="gallery-counter">{{ activeIndex + 1 }} / {{ gallery.length }}</span>
+          }
         </div>
-          <div class="product-thumbs">@for (media of gallery; track media.id) {
-            <button class="card" [class.active]="activeImage?.id === media.id" (click)="activeImage = media">
+          <div class="product-thumbs">@for (media of gallery; track media.id; let i = $index) {
+            <button class="card" [class.active]="activeImage?.id === media.id" (click)="activeImage = media" [attr.aria-label]="'Fotoğraf ' + (i + 1)">
               @if (media.mediaType === 'video') { <video [src]="media.url" muted preload="metadata"></video><span class="video-thumb-badge">▶</span> }
               @else { <img [src]="media.url" alt=""> }
             </button>
@@ -298,7 +304,7 @@ export class OrderSummaryComponent implements OnInit {
   `
 })
 export class ProductDetailPage implements OnInit {
-  product: any; variant: any; variantId = ''; activeImage: any; qty = 1; added = false;
+  product: any; variant: any; variantId = ''; activeImage: any; qty = 1; added = false; touchStartX = 0;
   stockEmail = ''; stockMessage = ''; reviews: any[] = []; reviewRating = 5; reviewComment = '';
   readonly money = money;
   get gallery() {
@@ -306,6 +312,17 @@ export class ProductDetailPage implements OnInit {
     const variantImages = this.product.images?.filter((image: any) => image.variantId === this.variant?.id) || [];
     const general = this.product.images?.filter((image: any) => !image.variantId) || [];
     return variantImages.length ? variantImages : general.length ? general : this.product.images || [];
+  }
+  get activeIndex() { return Math.max(0, this.gallery.findIndex((media: any) => media.id === this.activeImage?.id)); }
+  private firstImage() { const items = this.gallery; return items.find((media: any) => media.isPrimary) || items[0] || null; }
+  showImage(step: number) {
+    const items = this.gallery;
+    if (items.length < 2) return;
+    this.activeImage = items[(this.activeIndex + step + items.length) % items.length];
+  }
+  swipe(event: TouchEvent) {
+    const distance = event.changedTouches[0].clientX - this.touchStartX;
+    if (Math.abs(distance) > 40) this.showImage(distance < 0 ? 1 : -1);
   }
   get whatsappUrl() {
     const number = String(this.settings.value().whatsappNumber || '').replace(/\D/g, '');
@@ -319,7 +336,7 @@ export class ProductDetailPage implements OnInit {
     try {
       this.product = await firstValueFrom(this.api.get(`/catalog/products/${slug}`));
       this.variant = this.product.variants?.[0]; this.variantId = this.variant?.id || '';
-      this.activeImage = this.gallery[0] || null; this.stockEmail = this.auth.customer()?.email || '';
+      this.activeImage = this.firstImage(); this.stockEmail = this.auth.customer()?.email || '';
       this.seo.setProduct(this.product);
       const reviewData: any = await firstValueFrom(this.api.get(`/reviews/product/${this.product.id}`));
       this.reviews = reviewData.reviews || [];
@@ -328,7 +345,7 @@ export class ProductDetailPage implements OnInit {
     } finally { this.cdr.detectChanges(); }
   }
   variantLabel(item: any) { return Object.values(item.attributeValues || {}).join(' / ') || item.sku || 'Standart'; }
-  selectVariant(id: string) { this.variant = this.product.variants.find((item: any) => item.id === id); this.activeImage = this.gallery[0] || null; }
+  selectVariant(id: string) { this.variant = this.product.variants.find((item: any) => item.id === id); this.activeImage = this.firstImage(); }
   addToCart() {
     if (!this.variant) return;
     const cartImage = this.gallery.find((media: any) => media.mediaType !== 'video');

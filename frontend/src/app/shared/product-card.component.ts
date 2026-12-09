@@ -13,6 +13,7 @@ import { IconComponent } from './icon.component';
       <div class="product-card-image">
         @if (primaryImage) {
           <img [src]="primaryImage" [alt]="product().name" (error)="imageFailed = true" [class.hidden]="imageFailed">
+          @if (secondaryImage && !imageFailed) { <img class="product-card-alt" [src]="secondaryImage" alt="" loading="lazy"> }
         }
         @if (!primaryImage || imageFailed) { <div class="image-placeholder">✦</div> }
         <div class="product-badges left">
@@ -50,6 +51,12 @@ export class ProductCardComponent {
   get primaryImage() {
     const images = (this.product().images || []).filter((media: any) => media.mediaType !== 'video');
     return (images.find((image: any) => image.isPrimary) || images[0])?.url;
+  }
+
+  get secondaryImage() {
+    const images = (this.product().images || []).filter((media: any) => media.mediaType !== 'video');
+    const primary = this.primaryImage;
+    return images.find((image: any) => image.url !== primary)?.url;
   }
 
   get maxDiscount() {
