@@ -511,12 +511,75 @@ export class AdminProductEditorPage implements OnInit {
 }
 
 @Component({
-  standalone: true, imports: [FormsModule],
-  template: `<div class="page-head"><h1>Kategoriler</h1></div><form class="card inline-form" (ngSubmit)="add()"><input class="input" required [(ngModel)]="name" name="name" placeholder="Kategori adı"><select class="input" [(ngModel)]="parentId" name="parentId"><option value="">Üst kategori yok</option>@for (item of items; track item.id) { <option [value]="item.id">{{ item.name }}</option> }</select><button class="btn">Ekle</button></form><div class="card list-card">@for (item of items; track item.id) { <div><strong>{{ item.name }}</strong><span>{{ item.slug }}</span><button class="btn danger sm" (click)="remove(item.id)">Sil</button></div> }</div>`
+  standalone: true, imports: [FormsModule, IconComponent],
+  template: `<div class="page-head"><div><h1>Kategoriler</h1><p class="muted">↑ ↓ ile sıralayın; mağazanın üst menüsü, ana sayfa ve ürün filtreleri bu sırayı kullanır. Alt kategoriler kendi ana kategorisi içinde sıralanır.</p></div></div>
+    @if (error) { <div class="alert danger">{{ error }}</div> }
+    <form class="card inline-form" (ngSubmit)="add()"><input class="input" required [(ngModel)]="name" name="name" placeholder="Kategori adı"><select class="input" [(ngModel)]="parentId" name="parentId"><option value="">Üst kategori yok (ana kategori)</option>@for (row of tree; track row.item.id) { <option [value]="row.item.id">{{ row.depth ? '— '.repeat(row.depth) : '' }}{{ row.item.name }}</option> }</select><button class="btn">Ekle</button></form>
+    <div class="card admin-category-tree">
+      @for (row of tree; track row.item.id) {
+        <div class="admin-category-row" [class.child]="row.depth > 0" [style.--depth]="row.depth">
+          <div class="admin-row-order">
+            <button type="button" (click)="move(row.item, -1)" [disabled]="row.first || ordering" aria-label="Yukarı taşı"><app-icon name="arrow-up" [size]="15" /></button>
+            <button type="button" (click)="move(row.item, 1)" [disabled]="row.last || ordering" aria-label="Aşağı taşı"><app-icon name="arrow-down" [size]="15" /></button>
+          </div>
+          <div class="admin-category-name"><strong>{{ row.item.name }}</strong><small>/{{ row.item.slug }}@if (childCount(row.item.id)) { · {{ childCount(row.item.id) }} alt kategori }</small></div>
+          @if (!row.item.active) { <span class="badge warning">Pasif</span> }
+          <button class="btn danger sm" (click)="remove(row.item.id)">Sil</button>
+        </div>
+      } @empty { <p class="muted admin-category-empty">Henüz kategori yok.</p> }
+    </div>`
 })
 export class AdminCategoriesPage implements OnInit {
-  items: any[] = []; name = ''; parentId = ''; constructor(private readonly api: ApiService, private readonly cdr: ChangeDetectorRef) {}
-  async ngOnInit() { await this.load(); } async load() { this.items = await firstValueFrom(this.api.get<any[]>('/categories')); this.cdr.detectChanges(); }
+  items: any[] = []; name = ''; parentId = ''; error = ''; ordering = false;
+  constructor(private readonly api: ApiService, private readonly cdr: ChangeDetectorRef) {}
+  async ngOnInit() { await this.load(); }
+  async load() {
+    try { this.items = await firstValueFrom(this.api.get<any[]>('/categories')); }
+    catch (error: any) { this.error = error?.error?.message || 'Kategoriler yüklenemedi.'; }
+    finally { this.cdr.detectChanges(); }
+  }
+  // API sırası (sort_order, ad) korunarak ağaç düzeni: ana kategori, hemen altında kendi alt kategorileri.
+  get tree() {
+    const rows: { item: any; depth: number; first: boolean; last: boolean }[] = [];
+    const visit = (parentId: string | null, depth: number) => {
+      const siblings = this.siblings(parentId);
+      siblings.forEach((item, index) => {
+        rows.push({ item, depth, first: index === 0, last: index === siblings.length - 1 });
+        if (depth < 3) visit(item.id, depth + 1);
+      });
+    };
+    visit(null, 0);
+    // Üst kategorisi silinmiş vb. sahipsiz kayıtlar da görünsün
+    const seen = new Set(rows.map(row => row.item.id));
+    this.items.filter(item => !seen.has(item.id)).forEach(item => rows.push({ item, depth: 0, first: true, last: true }));
+    return rows;
+  }
+  private siblings(parentId: string | null) { return this.items.filter(item => (item.parentId || null) === parentId); }
+  childCount(id: string) { return this.items.filter(item => item.parentId === id).length; }
+  async move(item: any, step: number) {
+    const parentId = item.parentId || null;
+    const siblings = this.siblings(parentId);
+    const index = siblings.findIndex(entry => entry.id === item.id);
+    const target = index + step;
+    if (index < 0 || target < 0 || target >= siblings.length) return;
+    [siblings[index], siblings[target]] = [siblings[target], siblings[index]];
+    const previous = this.items;
+    // Yerel listeyi yeni sıraya göre güncelle (diğer seviyeler aynı kalır)
+    const order = new Map(siblings.map((entry, position) => [entry.id, position]));
+    this.items = [...this.items].sort((a, b) =>
+      (a.parentId || null) === parentId && (b.parentId || null) === parentId ? order.get(a.id)! - order.get(b.id)! : 0);
+    this.ordering = true; this.error = '';
+    this.cdr.detectChanges();
+    try {
+      await firstValueFrom(this.api.put('/categories/order', { parentId, categoryIds: siblings.map(entry => entry.id) }));
+    } catch (error: any) {
+      this.items = previous;
+      this.error = error?.error?.message || 'Kategori sırası kaydedilemedi.';
+    } finally {
+      this.ordering = false;
+      this.cdr.detectChanges();
+    }
+  }
   async add() { await firstValueFrom(this.api.post('/categories', { name: this.name, parentId: this.parentId || null })); this.name = ''; await this.load(); }
   async remove(id: string) { if (confirm('Kategori silinsin mi?')) { try { await firstValueFrom(this.api.delete(`/categories/${id}`)); } catch { if (confirm('Alt kategorilerle birlikte silinsin mi?')) await firstValueFrom(this.api.delete(`/categories/${id}?force=true`)); } await this.load(); } }
 }

@@ -44,8 +44,11 @@ router.post('/', authenticate, requireAdmin, async (req, res) => {
       level = parentRows[0].level + 1;
     }
 
-    const { rows: countRows } = await pool.query('SELECT COUNT(*) FROM categories');
-    const sortOrder = order ?? parseInt(countRows[0].count, 10) + 1;
+    const { rows: maxRows } = await pool.query(
+      'SELECT COALESCE(MAX(sort_order), 0)::int AS max FROM categories WHERE parent_id IS NOT DISTINCT FROM $1',
+      [resolvedParentId]
+    );
+    const sortOrder = order ?? maxRows[0].max + 1;
 
     const { rows: inserted } = await pool.query(
       `INSERT INTO categories (name, slug, parent_id, level, icon, sort_order, active)
@@ -57,6 +60,45 @@ router.post('/', authenticate, requireAdmin, async (req, res) => {
   } catch (err) {
     console.error('Categories POST error:', err.message);
     res.status(500).json({ message: 'Sunucu hatası.' });
+  }
+});
+
+// Bir üst kategorinin (ya da ana seviyenin) alt kategorilerini sıralar:
+// { parentId: string | null, categoryIds: [...] } — o seviyedeki tüm kategoriler, istenen sırada.
+router.put('/order', authenticate, requireAdmin, async (req, res) => {
+  const parentId = req.body?.parentId || null;
+  const ids = req.body?.categoryIds;
+  if ((parentId !== null && typeof parentId !== 'string') || !Array.isArray(ids) || !ids.length || ids.length > 1000 ||
+      !ids.every(id => typeof id === 'string' && id.length > 0 && id.length <= 64) || new Set(ids).size !== ids.length) {
+    return res.status(400).json({ message: 'Geçersiz sıralama listesi.' });
+  }
+  let client;
+  try {
+    client = await pool.connect();
+    await client.query('BEGIN');
+    const { rows } = await client.query(
+      'SELECT id FROM categories WHERE parent_id IS NOT DISTINCT FROM $1',
+      [parentId]
+    );
+    const siblings = new Set(rows.map(row => row.id));
+    if (rows.length !== ids.length || !ids.every(id => siblings.has(id))) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ message: 'Liste bu seviyedeki tüm kategorileri içermelidir. Sayfayı yenileyip tekrar deneyin.' });
+    }
+    await client.query(
+      `UPDATE categories c SET sort_order = o.position
+         FROM unnest($1::text[]) WITH ORDINALITY AS o(id, position)
+        WHERE c.id = o.id`,
+      [ids]
+    );
+    await client.query('COMMIT');
+    res.json({ message: 'Kategori sırası kaydedildi.' });
+  } catch (err) {
+    if (client) await client.query('ROLLBACK').catch(() => {});
+    console.error('Category order error:', err.message);
+    res.status(500).json({ message: 'Sunucu hatası.' });
+  } finally {
+    client?.release();
   }
 });
 

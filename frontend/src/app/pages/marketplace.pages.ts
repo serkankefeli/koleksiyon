@@ -251,7 +251,7 @@ export class AdminMarketplacePage implements OnInit {
 export class MarketplacePage implements OnInit, OnDestroy {
   config: any = { slides: [], announcements: [], featuredProductIds: [] };
   featuredProducts: any[] = []; activeSlide = 0; loading = true; error = '';
-  readonly collections = [
+  collections = [
     { slug: 'tesbih', eyebrow: 'El işçiliği', title: 'Tesbih', text: 'Kehribar, oltu ve doğal taş tesbihler; imame ve aksesuarlar.' },
     { slug: 'tablo', eyebrow: 'Özgün eser', title: 'Tablo', text: 'Yağlıboya, akrilik ve suluboya tablolar, sınırlı baskılar.' },
     { slug: 'hobi', eyebrow: 'Kendin yap', title: 'Hobi Ürünleri', text: 'Boyama setleri ve hobi malzemeleriyle yeni bir uğraş.' },
@@ -260,8 +260,11 @@ export class MarketplacePage implements OnInit, OnDestroy {
   constructor(private readonly api: ApiService, private readonly cdr: ChangeDetectorRef) {}
   async ngOnInit() {
     try {
-      const [config, catalog]: any[] = await Promise.all([firstValueFrom(this.api.get('/marketplace/public')), firstValueFrom(this.api.get('/catalog/products', { pageSize: 100 }))]);
+      const [config, catalog, categories]: any[] = await Promise.all([firstValueFrom(this.api.get('/marketplace/public')), firstValueFrom(this.api.get('/catalog/products', { pageSize: 100 })), firstValueFrom(this.api.get('/categories')).catch(() => [])]);
       this.config = config;
+      // Koleksiyon kutuları admin panelindeki ana kategori sırasıyla gösterilir.
+      const position = new Map<string, number>((categories || []).filter((item: any) => !item.parentId).map((item: any, index: number) => [item.slug, index]));
+      this.collections = [...this.collections].sort((a, b) => (position.get(a.slug) ?? 99) - (position.get(b.slug) ?? 99));
       const byId = new Map((catalog.products || []).map((product: any) => [product.id, product]));
       this.featuredProducts = (config.featuredProductIds || []).map((id: string) => byId.get(id)).filter(Boolean);
       this.startTimer();

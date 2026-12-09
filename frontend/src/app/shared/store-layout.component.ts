@@ -8,6 +8,8 @@ import { IconComponent } from './icon.component';
 import { CookieConsentComponent } from './cookie-consent.component';
 import { CookieConsentService } from '../core/cookie-consent.service';
 import { SeoService } from '../core/seo.service';
+import { ApiService } from '../core/api.service';
+import { firstValueFrom } from 'rxjs';
 
 @Component({
   selector: 'app-store-layout',
@@ -59,7 +61,7 @@ import { SeoService } from '../core/seo.service';
       <nav class="store-category-bar" aria-label="Ürün grupları">
         <div class="container">
           <a routerLink="/urunler">Tüm Ürünler</a>
-          @for (group of productGroups; track group.slug) {
+          @for (group of productGroups(); track group.slug) {
             <a routerLink="/urunler" [queryParams]="{ category: group.slug }">{{ group.label }}</a>
           }
           <a routerLink="/urunler" [queryParams]="{ campaign: 'true' }" class="muted-link">Kampanyalar</a>
@@ -76,7 +78,7 @@ import { SeoService } from '../core/seo.service';
             <div>
               <h4>Alışveriş</h4>
               <nav>
-                @for (group of productGroups; track group.slug) {
+                @for (group of productGroups(); track group.slug) {
                   <a routerLink="/urunler" [queryParams]="{ category: group.slug }">{{ group.label }}</a>
                 }
                 <a routerLink="/siparis-sorgula">Siparişimi Bul</a>
@@ -112,12 +114,13 @@ import { SeoService } from '../core/seo.service';
 export class StoreLayoutComponent implements OnInit {
   readonly menuOpen = signal(false);
   readonly year = new Date().getFullYear();
-  // Mağazanın üç ana ürün grubu; slug'lar ana kategorilerle eşleşir.
-  readonly productGroups = [
+  // Üst şeritteki ürün grupları: aktif ana kategoriler, admin panelindeki sırayla.
+  // Kategoriler yüklenemezse bu varsayılan liste gösterilir.
+  readonly productGroups = signal([
     { slug: 'tesbih', label: 'Tesbih' },
     { slug: 'tablo', label: 'Tablo' },
     { slug: 'hobi', label: 'Hobi Ürünleri' },
-  ];
+  ]);
   readonly defaultNavigationItems = [
     { id: 'products', label: 'Ürünler', url: '/urunler', active: true, newTab: false },
     { id: 'blog', label: 'Blog', url: '/blog', active: true, newTab: false },
@@ -130,7 +133,8 @@ export class StoreLayoutComponent implements OnInit {
     readonly wishlist: WishlistService,
     readonly settings: SettingsService,
     readonly consent: CookieConsentService,
-    private readonly seo: SeoService
+    private readonly seo: SeoService,
+    private readonly api: ApiService
   ) {}
 
   get whatsappUrl() {
@@ -148,7 +152,17 @@ export class StoreLayoutComponent implements OnInit {
     return /^https:\/\//i.test(url || '');
   }
 
+  private async loadProductGroups() {
+    try {
+      const categories = await firstValueFrom(this.api.get<any[]>('/categories'));
+      const groups = categories.filter(item => !item.parentId && item.active !== false)
+        .map(item => ({ slug: item.slug, label: item.name }));
+      if (groups.length) this.productGroups.set(groups);
+    } catch { /* varsayılan liste kalır */ }
+  }
+
   async ngOnInit() {
+    this.loadProductGroups();
     this.seo.setOrganization(this.settings.value());
     await this.auth.refreshCustomer();
     await this.wishlist.load();
