@@ -271,19 +271,19 @@ export class OrderSummaryComponent implements OnInit {
             </button>
           }</div>
         </section>
-        <section>
-          <p class="muted">{{ product.categoryName }}</p><div class="product-title-row"><h1>{{ product.name }}</h1>
+        <section class="product-info">
+          <p class="product-info-category">{{ product.categoryName }}</p><div class="product-title-row"><h1>{{ product.name }}</h1>
             @if (auth.customer()) { <button class="icon-button" (click)="wishlist.toggle(product.id)" aria-label="Favori durumunu değiştir"><app-icon name="heart" [size]="22" [filled]="wishlist.has(product.id)" /></button> }</div>
           @if (product.reviewCount) { <p class="product-rating">★★★★★ <span>{{ product.avgRating }} ({{ product.reviewCount }} değerlendirme)</span></p> }
           <div class="detail-price">{{ variant ? money(variant.price) : '—' }} @if (variant?.compareAtPrice) { <del>{{ money(variant.compareAtPrice) }}</del> }</div>
-          <p class="muted">{{ product.description }}</p>
-          @if (product.shippingExtraFee > 0) { <p class="muted">🚚 Bu ürün için adet başına +{{ money(product.shippingExtraFee) }} ek kargo ücreti uygulanır.</p> }
-          <label>Seçenek<select class="input" [(ngModel)]="variantId" (ngModelChange)="selectVariant($event)">
+          <p class="product-description">{{ product.description }}</p>
+          @if (product.shippingExtraFee > 0) { <p class="product-shipping-note">🚚 Bu ürün için adet başına +{{ money(product.shippingExtraFee) }} ek kargo ücreti uygulanır.</p> }
+          <label class="variant-field"><span>Seçenek</span><select class="input" [(ngModel)]="variantId" (ngModelChange)="selectVariant($event)">
             @for (item of product.variants || []; track item.id) { <option [value]="item.id">{{ variantLabel(item) }} — {{ money(item.price) }}</option> }
           </select></label>
-          @if (variant) { <p [class]="variant.stock > 0 ? 'success' : 'danger'">{{ variant.stock > 0 ? 'Stokta ' + variant.stock + ' adet' : 'Stokta yok' }}</p> }
+          @if (variant) { <p class="stock-status" [class.success]="variant.stock > 0" [class.danger]="variant.stock <= 0">{{ variant.stock > 0 ? 'Stokta ' + variant.stock + ' adet' : 'Stokta yok' }}</p> }
           @if (variant?.stock > 0) {
-            <div class="buy-row"><input class="input qty-input" type="number" min="1" [max]="variant.stock" [(ngModel)]="qty"><button class="btn" (click)="addToCart()">{{ added ? 'Sepete Eklendi ✓' : 'Sepete Ekle' }}</button></div>
+            <div class="buy-row"><input class="input qty-input" type="number" min="1" [max]="variant.stock" [(ngModel)]="qty" aria-label="Adet"><button class="btn" (click)="addToCart()">{{ added ? 'Sepete Eklendi ✓' : 'Sepete Ekle' }}</button></div>
           } @else if (variant) {
             <form class="card stock-form" (ngSubmit)="notifyStock()"><strong>Stoğa girince haber ver</strong><div><input class="input" type="email" required [(ngModel)]="stockEmail" name="stockEmail" placeholder="E-posta adresiniz"><button class="btn secondary sm">Haber Ver</button></div><p>{{ stockMessage }}</p></form>
           }

@@ -2116,3 +2116,28 @@ h1, h2, h3, h4 { font-weight: 600; letter-spacing: -0.01em; }
   .footer-grid { grid-template-columns: 1fr; gap: 26px; }
   .market-store-slider { height: 360px; }
 }
+
+/* Ürün detayı: satın alma alanı ferah ve düzenli */
+.product-detail { gap: 48px; align-items: start; }
+.product-main-image { background: var(--gray-100); border-radius: 16px; }
+.product-info { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.product-info > * { margin: 0; }
+.product-info-category { color: var(--text-muted); font-size: 12px; letter-spacing: .1em; text-transform: uppercase; }
+.product-info h1 { font-size: clamp(26px, 3vw, 34px); line-height: 1.2; }
+.product-info .detail-price { margin: 4px 0 2px; font-size: 26px; }
+.product-description { color: var(--text-muted); line-height: 1.65; }
+.product-shipping-note { padding: 10px 14px; border-radius: 10px; background: var(--gray-100); color: var(--gray-700); font-size: 14px; }
+.variant-field { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.variant-field > span { color: var(--gray-700); font-size: 14px; font-weight: 600; }
+.stock-status { font-size: 14px; font-weight: 600; }
+.stock-status.success { color: var(--brand-600); }
+.stock-status.danger { color: var(--danger); }
+.product-info .buy-row { gap: 12px; margin-top: 4px; }
+.product-info .buy-row .qty-input { flex: 0 0 92px; width: 92px; text-align: center; }
+.product-info .buy-row .btn { flex: 1; min-height: 50px; }
+.product-info > .btn.full { min-height: 50px; }
+.product-info .stock-form { padding: 16px; }
+.product-info .stock-form > div { display: flex; gap: 10px; margin-top: 10px; }
+@media (max-width: 760px) {
+  .product-detail { gap: 28px; }
+}
