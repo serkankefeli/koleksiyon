@@ -1,4 +1,4 @@
-const { v4: uuidv4 } = require('uuid');
+const { randomUUID } = require('crypto');
 const pool = require('../db');
 
 async function getConfig() {
@@ -45,7 +45,7 @@ async function cancelPayment({ paymentId, ip, reason, description }, client = nu
   const iyzipay = client || await createClient();
   return callIyzipay(iyzipay.cancel, {
     locale: 'tr',
-    conversationId: uuidv4(),
+    conversationId: randomUUID(),
     paymentId,
     ip,
     reason: reason || 'buyer_request',
@@ -57,7 +57,7 @@ async function refundPayment({ paymentId, price, currency, ip }, client = null) 
   const iyzipay = client || await createClient();
   const payment = await retrieveIyzipay(iyzipay.payment, {
     locale: 'tr',
-    conversationId: uuidv4(),
+    conversationId: randomUUID(),
     paymentId,
   });
   if (payment?.status !== 'success') return payment;
@@ -83,7 +83,7 @@ async function refundPayment({ paymentId, price, currency, ip }, client = null) 
     try {
       result = await callIyzipay(iyzipay.refund, {
         locale: 'tr',
-        conversationId: uuidv4(),
+        conversationId: randomUUID(),
         paymentTransactionId: transaction.paymentTransactionId,
         price: String(transactionPrice),
         currency: currency || payment.currency || 'TRY',

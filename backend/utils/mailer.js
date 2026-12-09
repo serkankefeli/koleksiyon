@@ -34,7 +34,7 @@ async function createTransport() {
       port: cfg.port,
       secure: cfg.secure,
       auth: { user: cfg.user, pass: cfg.pass },
-      tls: { rejectUnauthorized: false },
+      tls: { rejectUnauthorized: true },
     }),
     from: `"${cfg.fromName}" <${cfg.fromEmail || cfg.user}>`,
   };
@@ -84,7 +84,7 @@ async function sendOrderShippedEmail(order, items = []) {
         </div>
 
         <p>Sipariş detaylarınızı ve canlı kargo durumunu sitemiz üzerinden <a href="https://koleksiyon.me/siparis-sorgula">Sipariş Takip</a> sayfasından sorgulayabilirsiniz.</p>
-        <p style="color:#666;font-size:13px;margin-top:24px">koleksiyon.me — Doğal Taş ve El Yapımı Tesbihler</p>
+        <p style="color:#666;font-size:13px;margin-top:24px">koleksiyon.me — Tesbih, Tablo ve Hobi Ürünleri</p>
       </div>`;
     await sendMail(order.customer_email || order.customerEmail, `Siparişiniz Kargolandı — ${order.order_number || order.orderNumber}`, html);
   } catch (err) {

@@ -30,6 +30,8 @@ CREATE TABLE IF NOT EXISTS users (
   password      TEXT NOT NULL,
   role          TEXT NOT NULL DEFAULT 'admin' CHECK (role IN ('admin','customer')),
   active        BOOLEAN NOT NULL DEFAULT true,
+  email_verified_at TIMESTAMPTZ,
+  token_version INT NOT NULL DEFAULT 0,
   created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -46,7 +48,7 @@ CREATE TABLE IF NOT EXISTS categories (
   created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- Ürünler = model/parent (örn. "Kehribar Tesbih Model A")
+-- Ürünler = model/parent (örn. "Yağlıboya Manzara Tablosu")
 CREATE TABLE IF NOT EXISTS products (
   id            TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
   category_id   TEXT REFERENCES categories(id) ON DELETE SET NULL,
@@ -87,12 +89,16 @@ CREATE TABLE IF NOT EXISTS product_images (
   product_id    TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
   variant_id    TEXT REFERENCES product_variants(id) ON DELETE CASCADE,
   url           TEXT NOT NULL,
+  media_type    TEXT NOT NULL DEFAULT 'image' CHECK (media_type IN ('image','video')),
   sort_order    INT NOT NULL DEFAULT 0,
   is_primary    BOOLEAN NOT NULL DEFAULT false,
   created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_images_product ON product_images(product_id);
 CREATE INDEX IF NOT EXISTS idx_images_variant ON product_images(variant_id);
+ALTER TABLE product_images
+  ADD COLUMN IF NOT EXISTS media_type TEXT NOT NULL DEFAULT 'image'
+  CHECK (media_type IN ('image','video'));
 
 CREATE SEQUENCE IF NOT EXISTS order_number_seq START 1000;
 
@@ -189,10 +195,35 @@ CREATE TABLE IF NOT EXISTS product_reviews (
   rating            INT NOT NULL CHECK (rating BETWEEN 1 AND 5),
   comment           TEXT DEFAULT '',
   verified_purchase BOOLEAN NOT NULL DEFAULT false,
+  status            TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')),
+  moderation_note   TEXT DEFAULT '',
+  moderated_by      TEXT REFERENCES users(id) ON DELETE SET NULL,
+  moderated_at      TIMESTAMPTZ,
   created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (product_id, customer_id)
 );
 CREATE INDEX IF NOT EXISTS idx_reviews_product ON product_reviews(product_id);
+
+-- Eski yorumlar mevcut yayını bozmamak için ilk geçişte onaylanmış kabul edilir
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_name='product_reviews' AND column_name='status'
+  ) THEN
+    ALTER TABLE product_reviews
+      ADD COLUMN status TEXT NOT NULL DEFAULT 'pending'
+      CHECK (status IN ('pending','approved','rejected'));
+    ALTER TABLE product_reviews ADD COLUMN moderation_note TEXT DEFAULT '';
+    ALTER TABLE product_reviews ADD COLUMN moderated_by TEXT REFERENCES users(id) ON DELETE SET NULL;
+    ALTER TABLE product_reviews ADD COLUMN moderated_at TIMESTAMPTZ;
+    UPDATE product_reviews SET status='approved', moderated_at=created_at;
+  END IF;
+END $$;
+ALTER TABLE product_reviews ADD COLUMN IF NOT EXISTS moderation_note TEXT DEFAULT '';
+ALTER TABLE product_reviews ADD COLUMN IF NOT EXISTS moderated_by TEXT REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE product_reviews ADD COLUMN IF NOT EXISTS moderated_at TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS idx_reviews_moderation ON product_reviews(status, created_at DESC);
 
 -- İndirim kuponları
 CREATE TABLE IF NOT EXISTS coupons (
@@ -210,14 +241,80 @@ CREATE TABLE IF NOT EXISTS coupons (
 );
 CREATE INDEX IF NOT EXISTS idx_coupons_code ON coupons(code);
 
+ALTER TABLE coupons ADD COLUMN IF NOT EXISTS scope TEXT NOT NULL DEFAULT 'public';
+ALTER TABLE coupons ADD COLUMN IF NOT EXISTS per_customer_limit INT;
+
+CREATE TABLE IF NOT EXISTS coupon_assignments (
+  coupon_id  TEXT NOT NULL REFERENCES coupons(id) ON DELETE CASCADE,
+  customer_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (coupon_id, customer_id)
+);
+CREATE INDEX IF NOT EXISTS idx_coupon_assignments_customer ON coupon_assignments(customer_id);
+
+CREATE TABLE IF NOT EXISTS coupon_usages (
+  id          BIGSERIAL PRIMARY KEY,
+  coupon_id   TEXT NOT NULL REFERENCES coupons(id) ON DELETE CASCADE,
+  customer_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  order_id    TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (coupon_id, order_id)
+);
+CREATE INDEX IF NOT EXISTS idx_coupon_usages_customer ON coupon_usages(coupon_id, customer_id);
+
 -- orders zaten var olduğu için yeni sütun ayrı bir idempotent ALTER olarak eklenir
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS coupon_code TEXT;
 
 -- users zaten var olduğu için müşteri telefonu ayrı bir idempotent ALTER olarak eklenir
 ALTER TABLE users ADD COLUMN IF NOT EXISTS phone TEXT DEFAULT '';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INT NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS admin_role TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS admin_permissions JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+UPDATE users SET admin_role='owner' WHERE role='admin' AND (admin_role IS NULL OR admin_role NOT IN ('owner','admin','editor','support'));
+UPDATE users SET admin_role=NULL WHERE role='customer';
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname='users_admin_role_check'
+  ) THEN
+    ALTER TABLE users ADD CONSTRAINT users_admin_role_check
+      CHECK (role='customer' OR admin_role IN ('owner','admin','editor','support'));
+  END IF;
+END $$;
+
+-- Mevcut hesaplar doğrulanmış kabul edilir; yalnızca yeni kayıtlar doğrulama akışına girer
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_name='users' AND column_name='email_verified_at'
+  ) THEN
+    ALTER TABLE users ADD COLUMN email_verified_at TIMESTAMPTZ;
+    UPDATE users SET email_verified_at = created_at;
+  END IF;
+END $$;
+
+CREATE TABLE IF NOT EXISTS account_tokens (
+  id          TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+  user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  purpose     TEXT NOT NULL CHECK (purpose IN ('email_verification','password_reset')),
+  token_hash  TEXT UNIQUE NOT NULL,
+  expires_at  TIMESTAMPTZ NOT NULL,
+  used_at     TIMESTAMPTZ,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_account_tokens_lookup
+  ON account_tokens(token_hash, purpose, expires_at)
+  WHERE used_at IS NULL;
 
 -- products zaten var olduğu için kampanya bayrağı ayrı bir idempotent ALTER olarak eklenir
 ALTER TABLE products ADD COLUMN IF NOT EXISTS is_campaign BOOLEAN NOT NULL DEFAULT false;
+
+-- Büyük/ağır ürünler (ör. büyük boy tablolar) için adet başına ek kargo ücreti.
+-- Ücretsiz kargo eşiği yalnızca genel kargo ücretini kaldırır; bu ek ücret her zaman uygulanır.
+ALTER TABLE products ADD COLUMN IF NOT EXISTS shipping_extra_fee NUMERIC(12,2) NOT NULL DEFAULT 0
+  CHECK (shipping_extra_fee >= 0);
 
 -- İade/iptal talepleri
 CREATE TABLE IF NOT EXISTS return_requests (
@@ -255,12 +352,72 @@ CREATE TABLE IF NOT EXISTS blog_posts (
   updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_blog_posts_published ON blog_posts(published);
+ALTER TABLE blog_posts ADD COLUMN IF NOT EXISTS excerpt TEXT NOT NULL DEFAULT '';
+ALTER TABLE blog_posts ADD COLUMN IF NOT EXISTS category TEXT NOT NULL DEFAULT 'Koleksiyon';
+ALTER TABLE blog_posts ADD COLUMN IF NOT EXISTS author_name TEXT NOT NULL DEFAULT 'koleksiyon.me';
+ALTER TABLE blog_posts ADD COLUMN IF NOT EXISTS seo_title TEXT NOT NULL DEFAULT '';
+ALTER TABLE blog_posts ADD COLUMN IF NOT EXISTS seo_description TEXT NOT NULL DEFAULT '';
+ALTER TABLE blog_posts ADD COLUMN IF NOT EXISTS published_at TIMESTAMPTZ;
+
+CREATE TABLE IF NOT EXISTS contact_messages (
+  id           TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+  name         TEXT NOT NULL,
+  email        TEXT NOT NULL,
+  message      TEXT NOT NULL,
+  status       TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new','read','resolved')),
+  email_status TEXT NOT NULL DEFAULT 'pending' CHECK (email_status IN ('pending','sent','failed')),
+  email_error  TEXT,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_contact_messages_status ON contact_messages(status, created_at DESC);
+ALTER TABLE contact_messages ADD COLUMN IF NOT EXISTS admin_note TEXT NOT NULL DEFAULT '';
+ALTER TABLE contact_messages ADD COLUMN IF NOT EXISTS reply_subject TEXT;
+ALTER TABLE contact_messages ADD COLUMN IF NOT EXISTS reply_body TEXT;
+ALTER TABLE contact_messages ADD COLUMN IF NOT EXISTS replied_at TIMESTAMPTZ;
+
+-- Admin işlem geçmişi: istek gövdesi/seçenek sırları kaydedilmez
+CREATE TABLE IF NOT EXISTS admin_audit_logs (
+  id            BIGSERIAL PRIMARY KEY,
+  request_id    TEXT NOT NULL,
+  actor_id      TEXT REFERENCES users(id) ON DELETE SET NULL,
+  actor_email   TEXT NOT NULL,
+  method        TEXT NOT NULL,
+  path          TEXT NOT NULL,
+  action        TEXT NOT NULL,
+  target_type   TEXT DEFAULT '',
+  target_id     TEXT DEFAULT '',
+  status_code   INT NOT NULL,
+  ip_hash       TEXT DEFAULT '',
+  user_agent    TEXT DEFAULT '',
+  metadata      JSONB NOT NULL DEFAULT '{}',
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_admin_audit_logs_created ON admin_audit_logs(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_admin_audit_logs_actor ON admin_audit_logs(actor_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS app_error_logs (
+  id            BIGSERIAL PRIMARY KEY,
+  request_id    TEXT,
+  method        TEXT DEFAULT '',
+  path          TEXT DEFAULT '',
+  status_code   INT NOT NULL DEFAULT 500,
+  error_name    TEXT DEFAULT '',
+  error_message TEXT DEFAULT '',
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_app_error_logs_created ON app_error_logs(created_at DESC);
 
 -- orders zaten var olduğu için yeni sütunlar ayrı idempotent ALTER olarak eklenir
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS gift_wrap BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS gift_message TEXT DEFAULT '';
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS tracking_number TEXT;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS carrier TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipment_status TEXT NOT NULL DEFAULT 'pending';
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS tracking_url TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipment_synced_at TIMESTAMPTZ;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipped_at TIMESTAMPTZ;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivered_at TIMESTAMPTZ;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS reminder_sent BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS reservation_released_at TIMESTAMPTZ;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_form_html TEXT;
@@ -272,6 +429,21 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS refund_reference TEXT;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS refund_error TEXT;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS refunded_at TIMESTAMPTZ;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS inventory_restocked_at TIMESTAMPTZ;
+
+CREATE TABLE IF NOT EXISTS shipment_events (
+  id            BIGSERIAL PRIMARY KEY,
+  order_id      TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  status        TEXT NOT NULL,
+  description   TEXT DEFAULT '',
+  location      TEXT DEFAULT '',
+  source        TEXT NOT NULL DEFAULT 'manual',
+  external_id   TEXT,
+  occurred_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (order_id, source, external_id)
+);
+CREATE INDEX IF NOT EXISTS idx_shipment_events_order
+  ON shipment_events(order_id, occurred_at DESC);
 `;
 
 async function bootstrapAdmin(client) {
@@ -286,7 +458,8 @@ async function bootstrapAdmin(client) {
   const hash = await bcrypt.hash(password, 12);
 
   await client.query(
-    `INSERT INTO users (name, email, password, role, active) VALUES ($1,$2,$3,'admin',true)`,
+    `INSERT INTO users (name, email, password, role, admin_role, active, email_verified_at)
+     VALUES ($1,$2,$3,'admin','owner',true,NOW())`,
     ['Admin', email.toLowerCase(), hash]
   );
   console.log(`[migrate] Bootstrap admin oluşturuldu: ${email}`);

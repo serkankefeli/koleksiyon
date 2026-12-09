@@ -57,6 +57,7 @@ async function releaseOrderReservation(orderId, targetStatus, db = pool) {
          WHERE code=$1`,
         [order.coupon_code]
       );
+      await client.query('DELETE FROM coupon_usages WHERE order_id=$1', [orderId]);
     }
 
     const { rows: updatedRows } = await client.query(

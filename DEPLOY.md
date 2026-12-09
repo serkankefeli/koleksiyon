@@ -1,32 +1,67 @@
 # koleksiyon.me — Deploy Rehberi
 
-FestB2B ile aynı sunucuda (`46.224.58.194`), tamamen ayrı bir Docker Compose stack olarak çalışır.
+Uygulama, diğer projelerden bağımsız bir Docker Compose stack olarak çalışır.
 
-## İlk kurulum (sunucuda, bir kez)
+## İlk kurulum
 
 ```bash
 cd /root
-git clone <bu-reponun-git-url'si> koleksiyon
+git clone https://github.com/serkankefeli/koleksiyon.git
 cd koleksiyon
 cp .env.example .env
-nano .env   # JWT_SECRET, POSTGRES_PASSWORD, ADMIN_PASSWORD değerlerini değiştirin
+nano .env
+docker compose config --quiet
 docker compose up -d --build
+docker compose exec backend npm run preflight
 ```
 
-İlk build 3-5 dakika sürebilir. `docker compose ps` ile servislerin `healthy` olduğunu kontrol edin.
+`.env` içinde en az şu değerleri üretime uygun şekilde ayarlayın:
 
-- `http://46.224.58.194:8081` üzerinden (DNS/SSL öncesi) erişilebilir olmalı.
-- Admin girişi: `.env`'de belirlediğiniz `ADMIN_EMAIL` / `ADMIN_PASSWORD` ile `/admin/login`.
+- Güçlü ve benzersiz `JWT_SECRET`, `POSTGRES_PASSWORD` ve `ADMIN_PASSWORD`
+- `SITE_URL=https://koleksiyon.me`
+- Gerçek `IYZICO_API_KEY` ve `IYZICO_SECRET_KEY`
+- Tahmin edilemez, uzun bir `SHIPPING_WEBHOOK_SECRET`
+- Kullanılacaksa SMTP ve Netgsm bilgileri
 
-## Domain + SSL
+Production medya kurulumu için R2 bucket oluşturup özel medya domainini bağlayın
+ve aşağıdaki değerleri girin:
 
-1. Cloudflare DNS'te `koleksiyon.me` ve `www` A kayıtlarını `46.224.58.194`'e yönlendirin (kullanıcı kendisi yapar).
-2. Sunucuda host nginx'e yeni bir server bloğu ekleyin:
+```env
+MEDIA_STORAGE_DRIVER=r2
+MEDIA_BASE_URL=https://media.koleksiyon.me
+MEDIA_S3_ENDPOINT=https://CLOUDFLARE_ACCOUNT_ID.r2.cloudflarestorage.com
+MEDIA_S3_REGION=auto
+MEDIA_S3_BUCKET=koleksiyon-media
+MEDIA_S3_ACCESS_KEY_ID=...
+MEDIA_S3_SECRET_ACCESS_KEY=...
+MEDIA_S3_FORCE_PATH_STYLE=false
+```
+
+Bucket erişim anahtarını yalnızca bu bucket üzerinde nesne okuma/yazma/silme
+yetkisiyle sınırlandırın. `media.koleksiyon.me` üzerinde CDN cache etkin olmalıdır.
+Eski `/uploads/...` kayıtları geçiş sırasında çalışmaya devam eder; yerel volume'u,
+dosyalar object storage'a taşınana kadar kaldırmayın.
+
+`docker compose ps` çıktısında servislerin `healthy` olduğunu kontrol edin.
+`/api/health` process canlılığını, `/api/ready` ise veritabanı ve zorunlu üretim
+ayarları dahil trafik hazırlığını gösterir.
+
+Admin parolası unutulursa backend konteynerinde etkileşimli sıfırlama çalıştırılabilir:
+
+```bash
+docker compose exec backend npm run admin:reset-password
+```
+
+## Domain ve SSL
+
+1. `koleksiyon.me` ve `www` A kayıtlarını sunucu IP adresine yönlendirin.
+2. Host nginx üzerinde frontend portuna proxy tanımlayın:
 
    ```nginx
    server {
        listen 80;
        server_name koleksiyon.me www.koleksiyon.me;
+
        location / {
            proxy_pass http://localhost:8081;
            proxy_set_header Host $host;
@@ -37,29 +72,43 @@ docker compose up -d --build
    }
    ```
 
-3. `certbot --nginx -d koleksiyon.me -d www.koleksiyon.me` çalıştırın.
+3. `certbot --nginx -d koleksiyon.me -d www.koleksiyon.me` ile sertifikayı kurun.
 
-## Otomatik deploy (GitHub Actions)
+## Sürüm güncelleme
 
-`.github/workflows/deploy.yml` main branch'e push'ta otomatik devreye girer:
-
-1. GitHub reponuzda **Settings → Secrets and variables → Actions** altına şu secret'ları ekleyin: `SSH_HOST`, `SSH_USER`, `SSH_PRIVATE_KEY` (FestB2B'de kullandığınız sunucu bilgileriyle aynı olabilir, ama secret'lar repo'ya özeldir — yeniden eklemeniz gerekir).
-2. Bundan sonra `git push origin main` yeterlidir; sunucuda `git pull` + değişen servisin `docker compose build --no-cache` + `docker compose up -d` otomatik çalışır.
-
-## Güncelleme (manuel, gerekirse)
+Güncellemeden önce doğrulanmış bir veritabanı yedeği alın:
 
 ```bash
 cd /root/koleksiyon
-git pull && docker compose up -d --build
+./scripts/backup-db.sh /root/koleksiyon-yedekleri
+./scripts/verify-backup.sh /root/koleksiyon-yedekleri/koleksiyon-db-TARIH.dump
+git pull --ff-only
+docker compose build
+docker compose up -d
+docker compose exec backend npm run preflight
+docker compose ps
 ```
 
-## Yedekleme
+Ardından ana sayfa, admin girişi, sepet, ödeme başlatma ve sipariş görüntüleme
+akışlarını kısa bir smoke test ile kontrol edin. Admin panelindeki **Operasyon
+Kayıtları** ekranında yeni bir sunucu hatası oluşmadığını doğrulayın.
 
-```bash
-docker run --rm -v koleksiyon_pgdata:/data -v $(pwd):/backup alpine \
-  tar czf /backup/koleksiyon_pgdata_$(date +%Y%m%d).tar.gz -C /data .
-```
+## Geri dönüş
+
+Sorunlu sürümde önce uygulama kodunu son çalışan commit'e döndürüp image'ları
+yeniden oluşturun. Şema uyumsuzluğu varsa yalnızca önceden doğrulanmış yedeği,
+bakım penceresinde ve mevcut veritabanının ayrıca yedeğini aldıktan sonra geri
+yükleyin. Yedek geri yükleme veri kaybına yol açabileceği için otomatik yapılmaz.
+
+## GitHub Actions
+
+`.github/workflows/ci.yml` her push ve pull request'te backend testlerini ve
+frontend production build'ini çalıştırır. Deploy ancak bu kontroller geçtikten
+sonra yapılmalıdır. Sunucuya otomatik dağıtım ayrıca tanımlanmadıysa manuel
+güncelleme adımlarını kullanın.
 
 ## İyzico canlıya geçiş
 
-`.env`'de `IYZICO_MODE=production`, gerçek `IYZICO_API_KEY`/`IYZICO_SECRET_KEY` girin (veya admin panelinden Ayarlar üzerinden). Bu adımlar iyzico ile üye işyeri sözleşmesi/KYC süreci gerektirir — kullanıcının kendisi tamamlamalıdır.
+`IYZICO_MODE=production` ve gerçek API anahtarları zorunludur. İyzico üye işyeri
+sözleşmesi/KYC süreci ayrıca tamamlanmalıdır; eksik anahtarlarda readiness kontrolü
+üretimde bilinçli olarak başarısız olur.

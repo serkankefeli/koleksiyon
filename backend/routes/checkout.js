@@ -1,14 +1,16 @@
 const express = require('express');
 const router = express.Router();
-const { v4: uuidv4 } = require('uuid');
+const { randomUUID } = require('crypto');
 const pool = require('../db');
 const { authenticate, requireAdmin } = require('../middleware/auth');
 const { sendOrderConfirmationEmail } = require('../utils/mailer');
 const { sendOrderPlacedSms } = require('../utils/netgsm');
+const { canCustomerUseCoupon, hasCustomerReachedCouponLimit } = require('../services/couponAccess');
 const { completeOrderPayment, releaseOrderReservation } = require('../services/orderPayment');
 const { getPaymentSession, savePaymentSession } = require('../services/paymentSession');
 const escapeHtml = require('../utils/escapeHtml');
-const { validateCheckoutPayload } = require('../utils/checkoutValidation');
+const { validateCheckoutPayload, validateCartItems } = require('../utils/checkoutValidation');
+const { calculateShippingFee, getShippingSettings } = require('../services/shippingFee');
 
 // ─── Yardımcılar ────────────────────────────────────────────────────────────────
 async function addLog(entry) {
@@ -35,19 +37,6 @@ async function getIyzicoConfig() {
   const baseUrl = process.env.IYZICO_BASE_URL || (mode === 'production' ? 'https://api.iyzipay.com' : 'https://sandbox-api.iyzipay.com');
   const siteUrl = process.env.SITE_URL || settings.siteUrl || 'https://koleksiyon.me';
   return { apiKey, secretKey, baseUrl, siteUrl };
-}
-
-async function getShippingFee(subtotal) {
-  try {
-    const { rows } = await pool.query("SELECT value FROM app_config WHERE key='settings'");
-    const settings = rows[0]?.value || {};
-    const threshold = settings.freeShippingThreshold;
-    if (threshold != null && subtotal >= Number(threshold)) return 0;
-    const fee = settings.shippingFee;
-    return fee != null ? Number(fee) : 0;
-  } catch {
-    return 0;
-  }
 }
 
 function formatPhone(p) {
@@ -94,6 +83,42 @@ async function sendPaidOrderNotifications(order) {
   sendOrderPlacedSms(order).catch(() => {});
 }
 
+// ─── POST /api/checkout/shipping-quote — sepet için kargo ücretini önceden hesapla ─
+// Sipariş oluşturmaz, stok ayırmaz. Ödeme sırasında aynı hesap tekrar yapılır.
+router.post('/shipping-quote', async (req, res) => {
+  const validation = validateCartItems(req.body?.items);
+  if (validation.error) return res.status(400).json({ message: validation.error });
+  try {
+    const ids = validation.value.map(item => item.variantId);
+    const { rows } = await pool.query(
+      `SELECT pv.id, pv.price, p.shipping_extra_fee
+       FROM product_variants pv JOIN products p ON p.id = pv.product_id
+       WHERE pv.id = ANY($1::text[]) AND pv.active = true AND p.active = true`,
+      [ids]
+    );
+    const byId = new Map(rows.map(row => [row.id, row]));
+    let subtotal = 0;
+    const items = [];
+    for (const item of validation.value) {
+      const row = byId.get(item.variantId);
+      if (!row) continue;
+      subtotal += Number(row.price) * item.qty;
+      items.push({ shippingExtraFee: Number(row.shipping_extra_fee || 0), qty: item.qty });
+    }
+    const settings = await getShippingSettings(pool);
+    const quote = calculateShippingFee({ subtotal, settings, items });
+    const threshold = Number(settings.freeShippingThreshold);
+    res.json({
+      ...quote,
+      subtotal: Math.round(subtotal * 100) / 100,
+      freeShippingThreshold: Number.isFinite(threshold) && threshold > 0 ? threshold : null,
+    });
+  } catch (err) {
+    console.error('Shipping quote error:', err.message);
+    res.status(500).json({ message: 'Kargo ücreti hesaplanamadı.' });
+  }
+});
+
 // ─── POST /api/checkout — sepeti sipariş+ödeme başlatmaya çevir ────────────────
 router.post('/', async (req, res) => {
   const validation = validateCheckoutPayload(req.body);
@@ -111,7 +136,7 @@ router.post('/', async (req, res) => {
     orderItems = [];
     for (const item of items) {
       const { rows } = await client.query(
-        'SELECT pv.*, p.name AS product_name FROM product_variants pv JOIN products p ON p.id=pv.product_id WHERE pv.id=$1 FOR UPDATE',
+        'SELECT pv.*, p.name AS product_name, p.shipping_extra_fee FROM product_variants pv JOIN products p ON p.id=pv.product_id WHERE pv.id=$1 FOR UPDATE',
         [item.variantId]
       );
       const variant = rows[0];
@@ -126,19 +151,24 @@ router.post('/', async (req, res) => {
         variantId: variant.id, productName: variant.product_name,
         variantLabel: variantLabel(variant.attribute_values), sku: variant.sku,
         unitPrice, quantity: qty, lineTotal,
+        shippingExtraFee: Number(variant.shipping_extra_fee || 0),
       });
 
       await client.query('UPDATE product_variants SET stock = stock - $1 WHERE id=$2', [qty, variant.id]);
     }
 
     // ─ Kupon: aynı transaction içinde kilitle, doğrula, used_count'u artır ─
-    let discountAmount = 0, appliedCouponCode = null;
+    let discountAmount = 0, appliedCouponCode = null, appliedCouponId = null;
     if (couponCode) {
       const normalized = String(couponCode).trim().toUpperCase();
       const { rows: couponRows } = await client.query('SELECT * FROM coupons WHERE code=$1 FOR UPDATE', [normalized]);
       const coupon = couponRows[0];
       const now = new Date();
+      const assignedToCustomer = await canCustomerUseCoupon(client, coupon, customerId);
+      const customerLimitReached = await hasCustomerReachedCouponLimit(client, coupon, customerId);
       const invalid = !coupon || !coupon.active
+        || !assignedToCustomer
+        || customerLimitReached
         || (coupon.starts_at && coupon.starts_at > now)
         || (coupon.expires_at && coupon.expires_at <= now)
         || (coupon.max_uses != null && coupon.used_count >= coupon.max_uses)
@@ -155,9 +185,14 @@ router.post('/', async (req, res) => {
       );
       if (!rowCount) throw Object.assign(new Error('Kupon kodu artık geçerli değil.'), { status: 409, couponInvalid: true });
       appliedCouponCode = normalized;
+      appliedCouponId = coupon.id;
     }
 
-    const shippingFee = await getShippingFee(subtotal);
+    const { shippingFee } = calculateShippingFee({
+      subtotal,
+      settings: await getShippingSettings(client),
+      items: orderItems.map(oi => ({ shippingExtraFee: oi.shippingExtraFee, qty: oi.quantity })),
+    });
     const total = subtotal - discountAmount + shippingFee;
 
     const { rows: numRows } = await client.query("SELECT 'KLK-' || nextval('order_number_seq') AS order_number");
@@ -174,6 +209,14 @@ router.post('/', async (req, res) => {
        subtotal, shippingFee, discountAmount, appliedCouponCode, total, note || '']
     );
     order = orderRows[0];
+
+    if (appliedCouponId && customerId) {
+      await client.query(
+        `INSERT INTO coupon_usages (coupon_id, customer_id, order_id)
+         VALUES ($1,$2,$3)`,
+        [appliedCouponId, customerId, order.id]
+      );
+    }
 
     for (const oi of orderItems) {
       await client.query(
@@ -216,7 +259,7 @@ router.post('/', async (req, res) => {
   }
 
   const iyzipay = new Iyzipay({ apiKey, secretKey, uri: baseUrl });
-  const conversationId = uuidv4();
+  const conversationId = randomUUID();
   const fullName = customer.name;
 
   const request = {
@@ -242,7 +285,7 @@ router.post('/', async (req, res) => {
     },
     basketItems: orderItems.map(oi => ({
       id: oi.variantId, name: `${oi.productName} ${oi.variantLabel}`.trim(),
-      category1: 'Tesbih', itemType: 'PHYSICAL', price: String(oi.lineTotal),
+      category1: 'Tesbih, Tablo ve Hobi', itemType: 'PHYSICAL', price: String(oi.lineTotal),
     })),
   };
 
@@ -478,17 +521,28 @@ router.get('/order/:orderNumber', async (req, res) => {
     );
     if (!rows.length) return res.status(404).json({ message: 'Sipariş bulunamadı.' });
 
-    const { rows: items } = await pool.query('SELECT * FROM order_items WHERE order_id=$1', [rows[0].id]);
+    const [{ rows: items }, { rows: shipmentEvents }] = await Promise.all([
+      pool.query('SELECT * FROM order_items WHERE order_id=$1', [rows[0].id]),
+      pool.query('SELECT * FROM shipment_events WHERE order_id=$1 ORDER BY occurred_at DESC, id DESC', [rows[0].id]),
+    ]);
     const o = rows[0];
     res.json({
       orderNumber: o.order_number, paymentStatus: o.payment_status, fulfillmentStatus: o.fulfillment_status,
-      carrier: o.carrier, trackingNumber: o.tracking_number,
+      carrier: o.carrier, trackingNumber: o.tracking_number, trackingUrl: o.tracking_url,
+      shipmentStatus: o.shipment_status || 'pending', shippedAt: o.shipped_at, deliveredAt: o.delivered_at,
       customerName: o.customer_name, customerEmail: o.customer_email,
       shippingAddress: o.shipping_address, shippingCity: o.shipping_city, shippingDistrict: o.shipping_district,
       subtotal: Number(o.subtotal), shippingFee: Number(o.shipping_fee), discountAmount: Number(o.discount_amount),
       couponCode: o.coupon_code, total: Number(o.total),
       createdAt: o.created_at, paidAt: o.paid_at,
       items: items.map(i => ({ productName: i.product_name, variantLabel: i.variant_label, sku: i.sku, unitPrice: Number(i.unit_price), quantity: i.quantity, lineTotal: Number(i.line_total) })),
+      shipmentEvents: shipmentEvents.map(event => ({
+        id: event.id,
+        status: event.status,
+        description: event.description,
+        location: event.location,
+        occurredAt: event.occurred_at,
+      })),
     });
   } catch (err) {
     console.error('Order lookup error:', err.message);

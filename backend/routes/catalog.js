@@ -12,7 +12,10 @@ function mapVariant(v) {
 }
 function mapImage(i) {
   if (!i) return null;
-  return { id: i.id, variantId: i.variant_id, url: i.url, isPrimary: i.is_primary };
+  return {
+    id: i.id, variantId: i.variant_id, url: i.url,
+    mediaType: i.media_type || 'image', isPrimary: i.is_primary,
+  };
 }
 function mapCatalogProduct(r) {
   return {
@@ -20,6 +23,7 @@ function mapCatalogProduct(r) {
     name: r.name, slug: r.slug, description: r.description,
     attributes: r.attributes || [],
     featured: r.featured, isNew: r.is_new, isCampaign: r.is_campaign,
+    shippingExtraFee: Number(r.shipping_extra_fee || 0),
     priceRange: { min: r.min_price != null ? Number(r.min_price) : null, max: r.max_price != null ? Number(r.max_price) : null },
     totalStock: r.total_stock != null ? Number(r.total_stock) : 0,
     avgRating: r.avg_rating != null ? Math.round(Number(r.avg_rating) * 10) / 10 : null,
@@ -48,22 +52,28 @@ const CATALOG_QUERY = `
   ) img ON true
   LEFT JOIN LATERAL (
     SELECT AVG(pr.rating) AS avg_rating, COUNT(*) AS review_count
-    FROM product_reviews pr WHERE pr.product_id = p.id
+    FROM product_reviews pr WHERE pr.product_id = p.id AND pr.status='approved'
   ) rv ON true
 `;
 
-const RESERVED_PARAMS = new Set(['category', 'search', 'minPrice', 'maxPrice', 'sort', 'page', 'pageSize', 'featured', 'campaign']);
+const RESERVED_PARAMS = new Set(['category', 'search', 'minPrice', 'maxPrice', 'sort', 'page', 'pageSize', 'featured', 'campaign', 'inStock']);
 
 // GET /api/catalog/products — filtreli/sayfalanmış public ürün listesi
 router.get('/products', async (req, res) => {
   try {
-    const { category, search, minPrice, maxPrice, sort, page = '1', pageSize = '24', featured, campaign } = req.query;
+    const { category, search, minPrice, maxPrice, sort, page = '1', pageSize = '24', featured, campaign, inStock } = req.query;
     const conditions = ['p.active = true'];
     const params = [];
     let idx = 1;
 
     if (category) {
-      conditions.push(`p.category_id = (SELECT id FROM categories WHERE slug=$${idx} OR id=$${idx})`);
+      // Ana kategori seçildiğinde alt kategorilerdeki ürünler de listelenir (en fazla 3 seviye).
+      conditions.push(`p.category_id IN (
+        WITH RECURSIVE tree AS (
+          SELECT id FROM categories WHERE slug=$${idx} OR id=$${idx}
+          UNION
+          SELECT c.id FROM categories c JOIN tree t ON c.parent_id = t.id
+        ) SELECT id FROM tree)`);
       params.push(category); idx++;
     }
     if (search) {
@@ -72,6 +82,9 @@ router.get('/products', async (req, res) => {
     }
     if (featured === 'true') conditions.push('p.featured = true');
     if (campaign === 'true') conditions.push('p.is_campaign = true');
+    if (inStock === 'true') {
+      conditions.push('EXISTS (SELECT 1 FROM product_variants pv WHERE pv.product_id=p.id AND pv.active=true AND pv.stock > 0)');
+    }
     if (minPrice) {
       conditions.push(`EXISTS (SELECT 1 FROM product_variants pv WHERE pv.product_id=p.id AND pv.active=true AND pv.price >= $${idx})`);
       params.push(minPrice); idx++;
@@ -80,7 +93,7 @@ router.get('/products', async (req, res) => {
       conditions.push(`EXISTS (SELECT 1 FROM product_variants pv WHERE pv.product_id=p.id AND pv.active=true AND pv.price <= $${idx})`);
       params.push(maxPrice); idx++;
     }
-    // Varyant özniteliklerine göre filtre (örn. ?material=kehribar&size=33)
+    // Varyant özniteliklerine göre filtre (örn. ?teknik=yagliboya&boyut=50x70)
     Object.entries(req.query).filter(([k]) => !RESERVED_PARAMS.has(k)).forEach(([k, v]) => {
       conditions.push(`EXISTS (SELECT 1 FROM product_variants pv WHERE pv.product_id=p.id AND pv.active=true AND pv.attribute_values->>$${idx} = $${idx + 1})`);
       params.push(k, v); idx += 2;

@@ -33,13 +33,13 @@ function cleanPhone(phone) {
 async function sendSms(phone, message) {
   const cfg = await getNetgsmSettings();
   if (!cfg.enabled) {
-    console.log(`[Netgsm] SMS devre dışı veya ayarlar eksik. Mesaj gönderilmedi: "${message}" -> ${phone}`);
+    console.log('[Netgsm] SMS devre dışı veya ayarlar eksik; gönderim atlandı.');
     return { success: false, reason: 'disabled' };
   }
 
   const gsm = cleanPhone(phone);
   if (!gsm || gsm.length !== 10) {
-    console.warn(`[Netgsm] Geçersiz GSM numarası: ${phone}`);
+    console.warn('[Netgsm] Geçersiz GSM numarası nedeniyle gönderim atlandı.');
     return { success: false, reason: 'invalid_phone' };
   }
 
@@ -58,7 +58,7 @@ async function sendSms(phone, message) {
 
     // Netgsm Başarılı yanıtlar '00' veya mesaj ID ile başlar
     const isSuccess = responseText.startsWith('00') || /^\d+/.test(responseText.trim());
-    console.log(`[Netgsm] SMS Gönderim sonucu (${gsm}): ${responseText.trim()}`);
+    console.log(`[Netgsm] SMS gönderim sonucu: ${responseText.trim()}`);
     return { success: isSuccess, code: responseText.trim() };
   } catch (err) {
     console.error('[Netgsm] SMS gönderim hatası:', err.message);

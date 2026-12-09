@@ -42,9 +42,9 @@ router.get('/google.xml', async (req, res) => {
     let xml = `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:g="http://base.google.com/ns/1.0">
   <channel>
-    <title>koleksiyon.me — Doğal Taş ve El Yapımı Tesbihler</title>
+    <title>koleksiyon.me — Tesbih, Tablo ve Hobi Ürünleri</title>
     <link>${siteUrl}</link>
-    <description>Kehribar, Oltu Taşı ve Doğal Taş El Yapımı Tesbih Koleksiyonu</description>
+    <description>El Yapımı Tesbih, Özgün Tablo ve Hobi Ürünleri Koleksiyonu</description>
 `;
 
     for (const item of products) {
@@ -64,7 +64,7 @@ router.get('/google.xml', async (req, res) => {
       <g:availability>${isAvailable}</g:availability>
       <g:price>${Number(item.price).toFixed(2)} TRY</g:price>
       <g:brand>koleksiyon.me</g:brand>
-      <g:product_type>${escapeXml(item.category_name || 'Tesbih')}</g:product_type>
+      <g:product_type>${escapeXml(item.category_name || 'Koleksiyon')}</g:product_type>
     </item>
 `;
     }
@@ -100,7 +100,7 @@ router.get('/trendyol.xml', async (req, res) => {
     <id>${escapeXml(item.variant_id)}</id>
     <barcode>${escapeXml(item.sku || item.variant_id)}</barcode>
     <title>${escapeXml(title)}</title>
-    <category>${escapeXml(item.category_name || 'Tesbih')}</category>
+    <category>${escapeXml(item.category_name || 'Koleksiyon')}</category>
     <description>${escapeXml(item.description || item.product_name)}</description>
     <price>${Number(item.price).toFixed(2)}</price>
     <list_price>${Number(item.compare_at_price || item.price).toFixed(2)}</list_price>

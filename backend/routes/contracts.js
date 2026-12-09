@@ -4,18 +4,45 @@ const pool = require('../db');
 const { authenticate, requireAdmin } = require('../middleware/auth');
 const sanitizeLegalHtml = require('../utils/sanitizeLegalHtml');
 
-const VALID_SLUGS = [
-  'mesafeli-satis-sozlesmesi',
-  'kvkk',
-  'gizlilik-politikasi',
-  'iade-teslimat',
-  'hakkimizda'
-];
+const DEFAULT_CONTENT = {
+  hakkimizda: [
+    '<p>koleksiyon.me; el yapımı tesbihleri, özgün tabloları ve hobi ürünlerini güvenli alışveriş deneyimiyle buluşturur.</p>',
+    '<p>Her ürün; malzeme, işçilik ve özgünlük gözetilerek koleksiyona alınır.</p>',
+  ].join(''),
+  iletisim: '<p>Sorularınız için bize yazın; en kısa sürede dönüş yapalım.</p>',
+  'gizlilik-politikasi': [
+    '<p>Kişisel verileriniz yalnızca sipariş, destek ve yasal yükümlülüklerin yerine getirilmesi amacıyla işlenir.</p>',
+    '<p>Ödeme kartı bilgileriniz mağazamızda tutulmaz; ödeme işlemleri güvenli ödeme altyapısında gerçekleştirilir.</p>',
+  ].join(''),
+  'mesafeli-satis-sozlesmesi': '<p>Mesafeli satış sözleşmesi metnini yönetim panelinden güncelleyebilirsiniz.</p>',
+  'kvkk-aydinlatma-metni': [
+    '<p>Kişisel verileriniz 6698 sayılı Kişisel Verilerin Korunması Kanunu kapsamında işlenir.</p>',
+    '<p>Bilgi ve başvurularınız için iletişim formumuzu kullanabilirsiniz.</p>',
+  ].join(''),
+  'iade-ve-teslimat': [
+    '<p>Siparişler ödeme onayından sonra hazırlanarak anlaşmalı kargo firmasına teslim edilir.</p>',
+    '<p>İade taleplerinizi müşteri hesabınız veya iletişim kanallarımız üzerinden oluşturabilirsiniz.</p>',
+  ].join(''),
+};
+const VALID_SLUGS = Object.keys(DEFAULT_CONTENT);
 
 async function readAllContracts() {
   const { rows } = await pool.query("SELECT value FROM app_config WHERE key='contracts'");
-  const contracts = rows[0]?.value || {};
-  return Object.fromEntries(Object.entries(contracts).map(([slug, content]) => [slug, sanitizeLegalHtml(content)]));
+  const stored = rows[0]?.value || {};
+  const migrated = { ...stored };
+
+  // Önceki sürümlerde kullanılan anahtarları veri kaybı olmadan yeni adreslere taşı.
+  if (stored.kvkk && !stored['kvkk-aydinlatma-metni']) {
+    migrated['kvkk-aydinlatma-metni'] = stored.kvkk;
+  }
+  if (stored['iade-teslimat'] && !stored['iade-ve-teslimat']) {
+    migrated['iade-ve-teslimat'] = stored['iade-teslimat'];
+  }
+
+  return Object.fromEntries(VALID_SLUGS.map(slug => [
+    slug,
+    sanitizeLegalHtml(migrated[slug] ?? DEFAULT_CONTENT[slug]),
+  ]));
 }
 
 // GET /api/contracts — Tüm dinamik sözleşmeleri al (Herkes erişebilir)

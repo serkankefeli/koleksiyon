@@ -16,7 +16,9 @@ function mapOrder(o) {
     subtotal: Number(o.subtotal), shippingFee: Number(o.shipping_fee), discountAmount: Number(o.discount_amount),
     couponCode: o.coupon_code, total: Number(o.total),
     paymentStatus: o.payment_status, fulfillmentStatus: o.fulfillment_status,
-    carrier: o.carrier, trackingNumber: o.tracking_number,
+    carrier: o.carrier, trackingNumber: o.tracking_number, trackingUrl: o.tracking_url,
+    shipmentStatus: o.shipment_status || 'pending', shipmentSyncedAt: o.shipment_synced_at,
+    shippedAt: o.shipped_at, deliveredAt: o.delivered_at,
     iyzicoToken: o.iyzico_token, iyzicoPaymentId: o.iyzico_payment_id, note: o.note,
     refundStatus: o.refund_status || 'none', refundType: o.refund_type,
     refundAmount: o.refund_amount != null ? Number(o.refund_amount) : null,
@@ -76,7 +78,11 @@ router.get('/stats/summary', async (req, res) => {
            ), 0) AS today_revenue,
            COALESCE(SUM(total) FILTER (
              WHERE payment_status='paid' AND paid_at >= DATE_TRUNC('month', CURRENT_DATE)
-           ), 0) AS month_revenue
+           ), 0) AS month_revenue,
+           COUNT(*) FILTER (WHERE payment_status='paid' AND fulfillment_status='processing')::int AS processing_orders,
+           (SELECT COUNT(*)::int FROM users WHERE role='customer') AS customer_count,
+           (SELECT COUNT(*)::int FROM wishlist_items) AS favorite_count,
+           (SELECT COUNT(*)::int FROM product_reviews WHERE status='pending') AS pending_review_count
          FROM orders`
       ),
       pool.query(
@@ -110,6 +116,10 @@ router.get('/stats/summary', async (req, res) => {
       paidRevenue: Number(metrics.paid_revenue),
       todayRevenue: Number(metrics.today_revenue),
       monthRevenue: Number(metrics.month_revenue),
+      processingOrders: Number(metrics.processing_orders),
+      customerCount: Number(metrics.customer_count),
+      favoriteCount: Number(metrics.favorite_count),
+      pendingReviewCount: Number(metrics.pending_review_count),
       lowStockCount: Number(lowStockResult.rows[0]?.low_stock_count || 0),
       outOfStockCount: Number(lowStockResult.rows[0]?.out_of_stock_count || 0),
       lowStockThreshold,
@@ -127,12 +137,23 @@ router.get('/:id', async (req, res) => {
     const { rows } = await pool.query('SELECT * FROM orders WHERE id=$1', [req.params.id]);
     if (!rows.length) return res.status(404).json({ message: 'Sipariş bulunamadı.' });
 
-    const { rows: items } = await pool.query('SELECT * FROM order_items WHERE order_id=$1', [req.params.id]);
+    const [{ rows: items }, { rows: shipmentEvents }] = await Promise.all([
+      pool.query('SELECT * FROM order_items WHERE order_id=$1', [req.params.id]),
+      pool.query('SELECT * FROM shipment_events WHERE order_id=$1 ORDER BY occurred_at DESC, id DESC', [req.params.id]),
+    ]);
     res.json({
       ...mapOrder(rows[0]),
       items: items.map(i => ({
         id: i.id, variantId: i.variant_id, productName: i.product_name, variantLabel: i.variant_label,
         sku: i.sku, unitPrice: Number(i.unit_price), quantity: i.quantity, lineTotal: Number(i.line_total),
+      })),
+      shipmentEvents: shipmentEvents.map(event => ({
+        id: event.id,
+        status: event.status,
+        description: event.description,
+        location: event.location,
+        source: event.source,
+        occurredAt: event.occurred_at,
       })),
     });
   } catch (err) {
@@ -285,16 +306,18 @@ router.post('/:id/refund/reconcile', async (req, res) => {
   }
 });
 
-const { sendOrderShippedEmail } = require('../utils/mailer');
-const { sendOrderShippedSms } = require('../utils/netgsm');
-
-// PUT /api/orders/:id — kargo/teslimat durumu güncelle
+// PUT /api/orders/:id — sipariş durumu/not güncelle (kargo alanları /api/shipping üzerinden yönetilir)
 router.put('/:id', async (req, res) => {
   try {
-    const { fulfillmentStatus, carrier, trackingNumber, note } = req.body;
+    const { fulfillmentStatus, note } = req.body;
     const allowedFulfillmentStatuses = new Set(['processing', 'shipped', 'delivered', 'cancelled']);
     if (fulfillmentStatus !== undefined && !allowedFulfillmentStatuses.has(fulfillmentStatus)) {
       return res.status(400).json({ message: 'Geçersiz sipariş durumu.' });
+    }
+    if (fulfillmentStatus === 'shipped' || fulfillmentStatus === 'delivered') {
+      return res.status(400).json({
+        message: 'Kargoya verildi ve teslim edildi durumları gerçek takip kaydı üzerinden güncellenmelidir.',
+      });
     }
     if (fulfillmentStatus === 'cancelled') {
       const { rows: currentRows } = await pool.query('SELECT * FROM orders WHERE id=$1', [req.params.id]);
@@ -318,22 +341,14 @@ router.put('/:id', async (req, res) => {
       sets.push(`fulfillment_status=$${idx++}`); vals.push(fulfillmentStatus);
       if (fulfillmentStatus === 'cancelled') { sets.push(`cancelled_at=NOW()`); }
     }
-    if (carrier !== undefined) { sets.push(`carrier=$${idx++}`); vals.push(carrier); }
-    if (trackingNumber !== undefined) { sets.push(`tracking_number=$${idx++}`); vals.push(trackingNumber); }
-    if (note !== undefined) { sets.push(`note=$${idx++}`); vals.push(note); }
+    if (note !== undefined) { sets.push(`note=$${idx++}`); vals.push(String(note || '').trim().slice(0, 1000)); }
     if (!sets.length) return res.status(400).json({ message: 'Güncellenecek alan yok.' });
 
     vals.push(req.params.id);
     const { rows } = await pool.query(`UPDATE orders SET ${sets.join(', ')} WHERE id=$${idx} RETURNING *`, vals);
     if (!rows.length) return res.status(404).json({ message: 'Sipariş bulunamadı.' });
 
-    const updatedOrder = rows[0];
-    if (fulfillmentStatus === 'shipped' || (trackingNumber && updatedOrder.fulfillment_status === 'shipped')) {
-      sendOrderShippedEmail(updatedOrder).catch(() => {});
-      sendOrderShippedSms(updatedOrder).catch(() => {});
-    }
-
-    res.json(mapOrder(updatedOrder));
+    res.json(mapOrder(rows[0]));
   } catch (err) {
     console.error('Order PUT error:', err.message);
     res.status(500).json({ message: 'Sunucu hatası.' });

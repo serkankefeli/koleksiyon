@@ -13,6 +13,7 @@ function createFakeDb(initialOrder, options = {}) {
   const calls = [];
   let stockUpdates = 0;
   let couponUpdates = 0;
+  let couponUsageDeletes = 0;
 
   const client = {
     async query(sql, params = []) {
@@ -29,6 +30,10 @@ function createFakeDb(initialOrder, options = {}) {
       }
       if (normalized.startsWith('UPDATE coupons')) {
         couponUpdates++;
+        return { rows: [] };
+      }
+      if (normalized.startsWith('DELETE FROM coupon_usages')) {
+        couponUsageDeletes++;
         return { rows: [] };
       }
       if (normalized.includes('SET payment_status=$2')) {
@@ -48,7 +53,7 @@ function createFakeDb(initialOrder, options = {}) {
 
   return {
     db: { async connect() { return client; } },
-    state: () => ({ order: { ...order }, calls, stockUpdates, couponUpdates }),
+    state: () => ({ order: { ...order }, calls, stockUpdates, couponUpdates, couponUsageDeletes }),
   };
 }
 
@@ -69,6 +74,7 @@ test('rezervasyon aynı sipariş için yalnızca bir kez bırakılır', async ()
   assert.equal(second.reason, 'already_finalized');
   assert.equal(state.stockUpdates, 1);
   assert.equal(state.couponUpdates, 1);
+  assert.equal(state.couponUsageDeletes, 1);
   assert.equal(state.order.payment_status, 'failed');
   const finalizeSql = state.calls.find(call => call.sql.includes('SET payment_status=$2')).sql;
   assert.match(finalizeSql, /payment_form_html=NULL/);

@@ -44,3 +44,13 @@ test('geçersiz müşteri ve adres verileri reddedilir', () => {
   shortAddress.shipping.address = 'Kısa';
   assert.match(validateCheckoutPayload(shortAddress).error, /adres/);
 });
+
+test('teslimat bilgileri olmadan ödeme başlatılamaz', () => {
+  const payload = validPayload();
+  delete payload.shipping;
+  assert.match(validateCheckoutPayload(payload).error, /adres/);
+
+  const missingDistrict = validPayload();
+  missingDistrict.shipping.district = '';
+  assert.match(validateCheckoutPayload(missingDistrict).error, /Şehir veya ilçe/);
+});

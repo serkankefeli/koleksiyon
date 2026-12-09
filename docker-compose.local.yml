@@ -1,0 +1,15 @@
+# Yerel bilgisayarda Docker ile deneme için ek ayarlar.
+#
+# Kullanım:
+#   docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
+#
+# Farkları:
+# - NODE_ENV=development: HTTPS ve iyzico anahtarı zorunlu değildir, ödeme demo
+#   modunda çalışır (gerçek para çekilmez), oturum çerezi http://localhost'ta çalışır.
+# - SITE_URL yerel adrestir (e-posta bağlantıları ve ödeme dönüşü için).
+# Gerçek yayında bu dosyayı KULLANMAYIN; DEPLOY.md'deki adımları izleyin.
+services:
+  backend:
+    environment:
+      - NODE_ENV=development
+      - SITE_URL=http://localhost:${APP_PORT:-8081}
