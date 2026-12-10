@@ -1,4 +1,4 @@
-import { Component, OnInit, signal } from '@angular/core';
+import { Component, OnInit, signal, ChangeDetectionStrategy } from '@angular/core';
 import { RouterLink, RouterOutlet } from '@angular/router';
 import { AuthService } from '../core/auth.service';
 import { CartService } from '../core/cart.service';
@@ -15,6 +15,7 @@ import { firstValueFrom } from 'rxjs';
   selector: 'app-store-layout',
   standalone: true,
   imports: [RouterLink, RouterOutlet, IconComponent, CookieConsentComponent],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="app-frame">
       <header class="store-header" [style.background]="settings.value().navbarColor || 'var(--brand-700)'">

@@ -1,5 +1,5 @@
 import { DatePipe } from '@angular/common';
-import { ChangeDetectorRef, Component, OnInit } from '@angular/core';
+import { ChangeDetectorRef, Component, OnInit, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
@@ -14,6 +14,7 @@ const errorText = (error: any, fallback: string) => error?.error?.message || fal
 
 @Component({
   standalone: true, imports: [FormsModule, RouterLink, IconComponent],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `<section class="auth-page">
     <div class="auth-card card">
       <div class="auth-heading">
@@ -40,7 +41,17 @@ export class CustomerLoginPage {
       await this.auth.customerLogin(this.email.trim(), this.password);
       await this.wishlist.load();
       await this.router.navigateByUrl('/hesap');
-    } catch (error) {
+    } catch (error: any) {
+      if (error?.error?.code === 'ADMIN_ACCOUNT') {
+        try {
+          await this.auth.adminLogin(this.email.trim(), this.password);
+          await this.router.navigateByUrl('/admin');
+          return;
+        } catch (adminError) {
+          this.error = errorText(adminError, 'Yönetici girişi yapılamadı.');
+          return;
+        }
+      }
       this.error = errorText(error, 'Giriş yapılamadı. Lütfen bilgilerinizi kontrol edin.');
     } finally {
       this.loading = false;
@@ -51,6 +62,7 @@ export class CustomerLoginPage {
 
 @Component({
   standalone: true, imports: [FormsModule, RouterLink],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `<div class="auth-card card"><h1>Hesap Oluştur</h1><form (ngSubmit)="submit()"><input class="input" required [(ngModel)]="form.name" name="name" placeholder="Ad Soyad"><input class="input" type="email" required [(ngModel)]="form.email" name="email" placeholder="E-posta"><input class="input" [(ngModel)]="form.phone" name="phone" placeholder="Telefon"><input class="input" type="password" minlength="8" required [(ngModel)]="form.password" name="password" placeholder="Şifre (en az 8 karakter)">@if (error) { <p class="danger">{{ error }}</p> }@if (message) { <p class="success">{{ message }}</p> }<button class="btn full">Kayıt Ol</button></form><a routerLink="/hesap/giris">Zaten hesabınız var mı?</a></div>`
 })
 export class CustomerRegisterPage {
@@ -61,6 +73,7 @@ export class CustomerRegisterPage {
 
 @Component({
   standalone: true, imports: [FormsModule, RouterLink],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `<div class="auth-card card"><h1>Şifremi Unuttum</h1><p class="muted">E-posta adresinize şifre yenileme bağlantısı gönderelim.</p><form (ngSubmit)="submit()"><input class="input" type="email" required [(ngModel)]="email" name="email" placeholder="E-posta">@if (message) { <p class="success">{{ message }}</p> }@if (error) { <p class="danger">{{ error }}</p> }<button class="btn full">Bağlantı Gönder</button></form><a routerLink="/hesap/giris">Girişe dön</a></div>`
 })
 export class ForgotPasswordPage {
@@ -71,6 +84,7 @@ export class ForgotPasswordPage {
 
 @Component({
   standalone: true, imports: [FormsModule, RouterLink],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `<div class="auth-card card"><h1>Yeni Şifre</h1><form (ngSubmit)="submit()"><input class="input" type="password" minlength="8" required [(ngModel)]="password" name="password" placeholder="Yeni şifre"><input class="input" type="password" required [(ngModel)]="confirmation" name="confirmation" placeholder="Yeni şifre tekrar">@if (message) { <p class="success">{{ message }}</p> }@if (error) { <p class="danger">{{ error }}</p> }<button class="btn full">Şifreyi Güncelle</button></form>@if (message) { <a routerLink="/hesap/giris">Giriş Yap</a> }</div>`
 })
 export class ResetPasswordPage {
@@ -81,6 +95,7 @@ export class ResetPasswordPage {
 
 @Component({
   standalone: true, imports: [RouterLink],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `<div class="auth-card card center"><h1>E-posta Doğrulama</h1><p [class]="error ? 'danger' : 'success'">{{ message || error || 'Doğrulanıyor...' }}</p>@if (message || error) { <a routerLink="/hesap/giris" class="btn">Giriş Yap</a> }</div>`
 })
 export class VerifyEmailPage implements OnInit {
@@ -91,6 +106,7 @@ export class VerifyEmailPage implements OnInit {
 
 @Component({
   standalone: true, imports: [RouterLink],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `<div class="account-overview">@if (loading) { <p>Yükleniyor...</p> } @else {
     <section class="account-stat-grid"><div class="card"><small>Toplam Sipariş</small><strong>{{ data.orderCount || 0 }}</strong></div><div class="card"><small>Favoriler</small><strong>{{ data.wishlistCount || 0 }}</strong></div><div class="card"><small>Aktif Kuponlar</small><strong>{{ data.coupons?.length || 0 }}</strong></div></section>
     @if (data.coupons?.length) { <section><h2>Kuponlarım</h2><div class="coupon-grid">@for (coupon of data.coupons; track coupon.id) { <div class="card coupon-card"><strong>{{ coupon.code }}</strong><p>{{ coupon.discountType === 'percentage' ? '%' + coupon.discountValue : '₺' + coupon.discountValue }} indirim</p></div> }</div></section> }
@@ -105,6 +121,7 @@ export class AccountOverviewPage implements OnInit {
 
 @Component({
   standalone: true, imports: [FormsModule],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `<div class="account-section-head"><h2>Adreslerim</h2><button class="btn sm" (click)="editing = { label: '', address: '', city: '', district: '' }">Yeni Adres</button></div>
     @if (editing) { <form class="card address-form" (ngSubmit)="save()"><input class="input" required [(ngModel)]="editing.label" name="label" placeholder="Adres başlığı"><textarea class="input" required [(ngModel)]="editing.address" name="address" placeholder="Açık adres"></textarea><div class="two-cols"><input class="input" required [(ngModel)]="editing.city" name="city" placeholder="Şehir"><input class="input" [(ngModel)]="editing.district" name="district" placeholder="İlçe"></div><button class="btn">Kaydet</button><button type="button" class="btn secondary" (click)="editing = null">Vazgeç</button></form> }
     <div class="grid address-grid">@for (item of items; track item.id) { <article class="card"><h3>{{ item.label }}</h3><p>{{ item.address }}<br>{{ item.district }} / {{ item.city }}</p><button class="btn secondary sm" (click)="edit(item)">Düzenle</button><button class="btn danger sm" (click)="remove(item.id)">Sil</button></article> }</div>`
@@ -121,6 +138,7 @@ export class AddressesPage implements OnInit {
 
 @Component({
   standalone: true, imports: [OrderSummaryComponent],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `<h2>Siparişlerim</h2>@for (order of orders; track order.id) { <app-order-summary [order]="order" /> } @empty { <p class="muted">Henüz siparişiniz yok.</p> }`
 })
 export class OrderHistoryPage implements OnInit {
@@ -131,6 +149,7 @@ export class OrderHistoryPage implements OnInit {
 @Component({
   standalone: true,
   imports: [FormsModule, DatePipe, IconComponent],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="customer-return-heading"><div><h2>İade Taleplerim</h2><p>Uygun siparişleriniz için iade talebi oluşturabilir ve süreci takip edebilirsiniz.</p></div><button type="button" class="btn" (click)="formOpen=!formOpen" [disabled]="!eligibleOrders.length"><app-icon name="plus" [size]="16" /> Yeni Talep</button></div>
     @if (error) { <div class="alert danger">{{ error }}</div> }
@@ -183,6 +202,7 @@ export class CustomerReturnsPage implements OnInit {
 
 @Component({
   standalone: true, imports: [ProductCardComponent],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `<h2>Favorilerim</h2><div class="grid products">@for (product of products; track product.id) { <app-product-card [product]="product" /> } @empty { <p class="muted">Henüz favori ürününüz yok.</p> }</div>`
 })
 export class WishlistPage implements OnInit {

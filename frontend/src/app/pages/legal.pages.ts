@@ -1,4 +1,4 @@
-import { Component } from '@angular/core';
+import { Component, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
@@ -7,6 +7,7 @@ import { ContentService } from '../core/content.service';
 
 @Component({
   standalone: true,
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `<article class="legal-page"><h1>{{ title }}</h1><div class="contract-html" [innerHTML]="content"></div></article>`
 })
 export class ContentPage {
@@ -20,6 +21,7 @@ export class ContentPage {
 
 @Component({
   standalone: true, imports: [FormsModule],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `<div class="legal-page"><h1>İletişim</h1><div class="contract-html contact-intro" [innerHTML]="content"></div><form class="card contact-form" (ngSubmit)="submit()"><input class="input" required [(ngModel)]="form.name" name="name" placeholder="Ad Soyad"><input class="input" type="email" required [(ngModel)]="form.email" name="email" placeholder="E-posta"><textarea class="input" required [(ngModel)]="form.message" name="message" rows="6" placeholder="Mesajınız"></textarea>@if (message) { <p class="success">{{ message }}</p> }@if (error) { <p class="danger">{{ error }}</p> }<button class="btn">Gönder</button></form></div>`
 })
 export class ContactPage {

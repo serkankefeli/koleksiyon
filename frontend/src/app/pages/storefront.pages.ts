@@ -1,5 +1,5 @@
-import { CommonModule, DatePipe, Location } from '@angular/common';
-import { ChangeDetectorRef, Component, ElementRef, OnInit, ViewChild, inject, signal } from '@angular/core';
+import { DatePipe, Location } from '@angular/common';
+import { ChangeDetectorRef, Component, ElementRef, OnInit, ViewChild, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
@@ -18,6 +18,7 @@ const messageOf = (error: any, fallback: string) => error?.error?.message || fal
 @Component({
   standalone: true,
   imports: [RouterLink, ProductCardComponent],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <section class="card home-hero">
       <h1>Tesbih, Tablo<br>ve Hobi Ürünleri</h1>
@@ -77,6 +78,7 @@ export class HomePage implements OnInit {
 @Component({
   standalone: true,
   imports: [FormsModule, ProductCardComponent, IconComponent],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="catalog-layout">
       <button class="btn secondary catalog-filter-toggle" (click)="filtersOpen = true"><app-icon name="sliders" [size]="17" /> Filtreler</button>
@@ -207,6 +209,7 @@ export class CatalogPage implements OnInit {
   standalone: true,
   imports: [DatePipe],
   inputs: ['order'],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="card order-summary-card">
       <div class="order-summary-head"><div><small>Sipariş No</small><strong>{{ order.orderNumber }}</strong></div>
@@ -263,6 +266,7 @@ export class OrderSummaryComponent implements OnInit {
 @Component({
   standalone: true,
   imports: [FormsModule, IconComponent, RouterLink],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     @if (notFound) { <div class="empty-state"><h1>Ürün bulunamadı</h1><p>Aradığınız ürün kaldırılmış ya da adresi değişmiş olabilir.</p><a routerLink="/urunler" class="btn">Tüm Ürünlere Göz At</a></div> }
     @else if (!product) { <p>Yükleniyor...</p> } @else {
@@ -331,7 +335,7 @@ export class ProductDetailPage implements OnInit {
   @ViewChild('lightboxImage') private lightboxImage?: ElementRef<HTMLImageElement>;
   @ViewChild('lightbox') private lightbox?: ElementRef<HTMLDialogElement>;
   // Ürün kartından gelindiyse kartın verisi: sayfa beklemeden açılır, görsel karttan büyüyerek gelir.
-  private readonly previewProduct = inject(Router).getCurrentNavigation()?.extras.state?.['product'];
+  private readonly previewProduct = inject(Router).currentNavigation()?.extras.state?.['product'];
   stockEmail = ''; stockMessage = ''; reviews: any[] = []; reviewRating = 5; reviewComment = '';
   readonly money = money;
   get gallery() {
@@ -438,6 +442,7 @@ export class ProductDetailPage implements OnInit {
 @Component({
   standalone: true,
   imports: [RouterLink, FormsModule],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <h1>Sepetim</h1>
     @if (!cart.items().length) { <div class="empty-state"><p>Sepetiniz boş.</p><a routerLink="/urunler" class="btn">Alışverişe Başla</a></div> }
@@ -454,6 +459,7 @@ export class CartPage { readonly money = money; constructor(readonly cart: CartS
 @Component({
   standalone: true,
   imports: [FormsModule],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     @if (!cart.items().length) { <p>Sepetiniz boş.</p> } @else {
       <div class="checkout-layout"><form class="checkout-form" novalidate (ngSubmit)="submit()"><h2>Teslimat Bilgileri</h2>
@@ -552,6 +558,7 @@ export class CheckoutPage implements OnInit {
 @Component({
   standalone: true,
   imports: [FormsModule, OrderSummaryComponent],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `<div class="narrow"><h1>Siparişimi Bul</h1><form class="card lookup-form" (ngSubmit)="lookup()"><input class="input" required [(ngModel)]="orderNumber" name="orderNumber" placeholder="Sipariş No (örn. KLK-1001)"><input class="input" type="email" required [(ngModel)]="email" name="email" placeholder="E-posta"><button class="btn">Bul</button></form>@if (error) { <p class="danger">{{ error }}</p> } @if (order) { <app-order-summary [order]="order" /> }</div>`
 })
 export class OrderLookupPage {
@@ -563,6 +570,7 @@ export class OrderLookupPage {
 @Component({
   standalone: true,
   imports: [RouterLink, OrderSummaryComponent],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `<div class="narrow">@if (error) { <p class="danger">{{ error }}</p> } @else if (!order) { <p>Yükleniyor...</p> } @else { <div class="confirmation"><span>✅</span><h1>Siparişiniz Alındı!</h1><p>Sipariş detaylarınızı e-posta adresinize gönderdik.</p></div><app-order-summary [order]="order" /><p class="center"><a routerLink="/urunler" class="btn secondary">Alışverişe Devam Et</a></p> }</div>`
 })
 export class OrderConfirmationPage implements OnInit {
@@ -578,6 +586,7 @@ export class OrderConfirmationPage implements OnInit {
 @Component({
   standalone: true,
   imports: [RouterLink, DatePipe],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `<section class="blog-page-hero"><span>KOLEKSİYON REHBERİ</span><h1>Blog</h1><p>Tesbih bakımı, tablo seçimi ve hobi dünyasından güncel notlar.</p></section><div class="blog-page-grid">@for (post of posts; track post.id; let first = $first) { <article class="card blog-card-modern" [class.featured]="first">@if (post.coverImage) { <a [routerLink]="['/blog', post.slug]" class="blog-card-image"><img [src]="post.coverImage" [alt]="post.title"></a> } @else { <a [routerLink]="['/blog', post.slug]" class="blog-card-image placeholder">✦</a> }<div><span class="blog-card-category">{{ post.category || 'Koleksiyon' }}</span><h2><a [routerLink]="['/blog', post.slug]">{{ post.title }}</a></h2><p>{{ post.excerpt }}</p><footer><span>{{ post.authorName || 'koleksiyon.me' }} · {{ (post.publishedAt || post.updatedAt) | date:'dd.MM.yyyy' }}</span><a [routerLink]="['/blog', post.slug]">Devamını oku <b>→</b></a></footer></div></article> } @empty { <div class="card blog-public-empty"><span>✍️</span><h2>Henüz yayınlanmış yazı yok</h2><p>Yeni rehberler ve koleksiyon notları yakında burada olacak.</p></div> }</div>`
 })
 export class BlogPage implements OnInit {
@@ -589,6 +598,7 @@ export class BlogPage implements OnInit {
 @Component({
   standalone: true,
   imports: [RouterLink, DatePipe],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `@if (!post) { <div class="blog-detail-loading">{{ error || 'Yazı yükleniyor...' }}</div> } @else { <article class="blog-detail-modern"><a class="blog-back-link" routerLink="/blog">← Tüm yazılar</a><header><span>{{ post.category || 'Koleksiyon' }}</span><h1>{{ post.title }}</h1><p>{{ post.excerpt }}</p><div>{{ post.authorName || 'koleksiyon.me' }} · {{ (post.publishedAt || post.updatedAt) | date:'dd MMMM yyyy' }}</div></header>@if (post.coverImage) { <img class="blog-detail-cover" [src]="post.coverImage" [alt]="post.title"> }<div class="blog-rich-content" [innerHTML]="renderMarkdown(post.content)"></div></article> }`
 })
 export class BlogDetailPage implements OnInit {

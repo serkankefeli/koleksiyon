@@ -1,4 +1,4 @@
-import { ChangeDetectorRef, Component, OnInit } from '@angular/core';
+import { ChangeDetectorRef, Component, OnInit, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { ApiService } from '../core/api.service';
@@ -25,6 +25,7 @@ const DEFAULT_CARRIERS = [
 @Component({
   standalone: true,
   imports: [FormsModule],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <form class="settings-page focused-settings-page" (ngSubmit)="save()">
       <div class="page-head">
@@ -131,6 +132,7 @@ export class AdminNavigationSettingsPage implements OnInit {
 @Component({
   standalone: true,
   imports: [FormsModule],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <form class="settings-page focused-settings-page" (ngSubmit)="save()">
       <div class="page-head">

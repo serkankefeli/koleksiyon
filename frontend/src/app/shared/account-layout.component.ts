@@ -1,4 +1,4 @@
-import { Component } from '@angular/core';
+import { Component, ChangeDetectionStrategy } from '@angular/core';
 import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { AuthService } from '../core/auth.service';
 import { IconComponent } from './icon.component';
@@ -7,6 +7,7 @@ import { IconComponent } from './icon.component';
   selector: 'app-account-layout',
   standalone: true,
   imports: [RouterLink, RouterLinkActive, RouterOutlet, IconComponent],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="account-shell">
       <div class="account-header">

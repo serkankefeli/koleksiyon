@@ -1,5 +1,5 @@
 import { ApplicationConfig, inject, provideAppInitializer, provideZoneChangeDetection } from '@angular/core';
-import { provideHttpClient, withInterceptors } from '@angular/common/http';
+import { provideHttpClient, withInterceptors, withXhr } from '@angular/common/http';
 import { provideRouter, Router, withComponentInputBinding, withInMemoryScrolling, withViewTransitions } from '@angular/router';
 import { routes } from './app.routes';
 import { authInterceptor } from './core/auth.interceptor';
@@ -10,7 +10,7 @@ import { SeoService } from './core/seo.service';
 export const appConfig: ApplicationConfig = {
   providers: [
     provideZoneChangeDetection({ eventCoalescing: true }),
-    provideHttpClient(withInterceptors([authInterceptor])),
+    provideHttpClient(withXhr(), withInterceptors([authInterceptor])),
     provideAppInitializer(() => inject(SettingsService).load()),
     provideAppInitializer(() => inject(ContentService).load()),
     provideAppInitializer(() => inject(SeoService).initialize()),
@@ -23,7 +23,7 @@ export const appConfig: ApplicationConfig = {
       withViewTransitions({
         skipInitialTransition: true,
         onViewTransitionCreated: ({ transition }) => {
-          const target = inject(Router).getCurrentNavigation()?.finalUrl?.toString() || '';
+          const target = inject(Router).currentNavigation()?.finalUrl?.toString() || '';
           const reduced = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
           if (reduced || location.pathname.startsWith('/admin') || target.startsWith('/admin')) transition.skipTransition();
         }

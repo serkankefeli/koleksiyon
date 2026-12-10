@@ -1,5 +1,5 @@
-import { CommonModule } from '@angular/common';
-import { ChangeDetectorRef, Component, OnDestroy, OnInit } from '@angular/core';
+
+import { ChangeDetectorRef, Component, OnDestroy, OnInit, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
@@ -13,7 +13,8 @@ const localDate = (value: string | null) => value ? new Date(value).toISOString(
 
 @Component({
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, IconComponent],
+  imports: [FormsModule, RouterLink, IconComponent],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="market-admin-heading">
       <div><span class="admin-eyebrow">VİTRİN VE İÇERİK YÖNETİMİ</span><h1>Pazar Yeri</h1><p>Slider, ilan panosu ve ürün vitrininizi tek ekrandan yönetin.</p></div>
@@ -195,7 +196,8 @@ export class AdminMarketplacePage implements OnInit {
 
 @Component({
   standalone: true,
-  imports: [CommonModule, RouterLink, ProductCardComponent, IconComponent, RevealDirective],
+  imports: [RouterLink, ProductCardComponent, IconComponent, RevealDirective],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     @if (loading) {
       <div class="market-store-loading"><span></span><p>Pazar Yeri hazırlanıyor...</p></div>

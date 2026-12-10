@@ -1,4 +1,4 @@
-import { Component } from '@angular/core';
+import { Component, ChangeDetectionStrategy } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { CookieConsentService } from '../core/cookie-consent.service';
 
@@ -6,6 +6,7 @@ import { CookieConsentService } from '../core/cookie-consent.service';
   selector: 'app-cookie-consent',
   standalone: true,
   imports: [RouterLink],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     @if (consent.visible()) {
       @if (!consent.managing()) {

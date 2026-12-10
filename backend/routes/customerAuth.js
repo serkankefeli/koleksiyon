@@ -111,11 +111,22 @@ router.post('/login', async (req, res) => {
 
     const { rows } = await pool.query('SELECT * FROM users WHERE email=$1', [email.toLowerCase()]);
     const user = rows[0];
-    if (!user || user.role !== 'customer')
+    if (!user)
       return res.status(404).json({
         code: 'ACCOUNT_NOT_FOUND',
         message: 'Bu e-posta adresiyle kayıtlı bir kullanıcı bulunamadı.',
       });
+    if (user.role !== 'customer') {
+      // Yönetici bilgileri müşteri girişine yazılırsa: şifre doğruysa
+      // arayüz yönetici girişine geçsin diye ayrı bir kod döndür.
+      const adminMatch = await bcrypt.compare(password, user.password);
+      if (!adminMatch)
+        return res.status(401).json({ message: 'E-posta veya şifre hatalı.' });
+      return res.status(409).json({
+        code: 'ADMIN_ACCOUNT',
+        message: 'Bu bir yönetici hesabı. Yönetici paneline geçiliyor…',
+      });
+    }
 
     const match = await bcrypt.compare(password, user.password);
     if (!match)

@@ -1,5 +1,5 @@
 import { DatePipe, JsonPipe } from '@angular/common';
-import { ChangeDetectorRef, Component, ElementRef, OnInit, ViewChild } from '@angular/core';
+import { ChangeDetectorRef, Component, ElementRef, OnInit, ViewChild, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { firstValueFrom, timeout } from 'rxjs';
@@ -13,6 +13,7 @@ const money = (value: any) => `₺${Number(value || 0).toLocaleString('tr-TR', {
 
 @Component({
   standalone: true, imports: [FormsModule],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `<main class="admin-auth-page">
     <section class="admin-auth-card card">
       <div class="admin-auth-brand"><span>✦</span><div><strong>koleksiyon.me</strong><small>Yönetim Merkezi</small></div></div>
@@ -48,6 +49,7 @@ export class AdminLoginPage {
 
 @Component({
   standalone: true, imports: [RouterLink, DatePipe, IconComponent],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="dashboard-heading"><div><span>YÖNETİM ÖZETİ</span><h1>Panel</h1><p>{{ todayLabel }} · Mağazanızın güncel durumu</p></div><div class="dashboard-heading-actions"><a routerLink="/admin/urunler/yeni" class="btn secondary">Yeni Ürün</a><a routerLink="/admin/siparisler" class="btn">Siparişleri Yönet</a></div></div>
     @if (error) { <div class="alert danger">{{ error }}</div> }
@@ -124,6 +126,7 @@ export class AdminDashboardPage implements OnInit {
 
 @Component({
   standalone: true, imports: [RouterLink, FormsModule, IconComponent],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="admin-product-heading">
       <div><span class="admin-eyebrow">KATALOG YÖNETİMİ</span><h1>Ürünler</h1><p>Ürünlerinizi, varyantlarını, fiyatlarını ve stok durumlarını tek ekrandan yönetin.</p></div>
@@ -296,6 +299,7 @@ export class AdminProductsPage implements OnInit {
 
 @Component({
   standalone: true, imports: [FormsModule, RouterLink],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="page-head"><div><h1>{{ id ? 'Ürün Düzenle' : 'Yeni Ürün' }}</h1><p class="muted">Ürün bilgilerini, stok seçeneklerini, fotoğraf ve videoları yönetin.</p></div><a routerLink="/admin/urunler" class="btn secondary">Ürünlere Dön</a></div>
     @if (error) { <div class="alert danger">{{ error }}</div> }
@@ -512,6 +516,7 @@ export class AdminProductEditorPage implements OnInit {
 
 @Component({
   standalone: true, imports: [FormsModule, IconComponent],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `<div class="page-head"><div><h1>Kategoriler</h1><p class="muted">↑ ↓ ile sıralayın; mağazanın üst menüsü, ana sayfa ve ürün filtreleri bu sırayı kullanır. Alt kategoriler kendi ana kategorisi içinde sıralanır.</p></div></div>
     @if (error) { <div class="alert danger">{{ error }}</div> }
     <form class="card inline-form" (ngSubmit)="add()"><input class="input" required [(ngModel)]="name" name="name" placeholder="Kategori adı"><select class="input" [(ngModel)]="parentId" name="parentId"><option value="">Üst kategori yok (ana kategori)</option>@for (row of tree; track row.item.id) { <option [value]="row.item.id">{{ row.depth ? '— '.repeat(row.depth) : '' }}{{ row.item.name }}</option> }</select><button class="btn">Ekle</button></form>
@@ -586,6 +591,7 @@ export class AdminCategoriesPage implements OnInit {
 
 @Component({
   standalone: true, imports: [FormsModule, DatePipe],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `<div class="page-head"><div><h1>{{ title }}</h1><p class="muted">{{ description }}</p></div><button class="btn secondary" (click)="load()">Yenile</button></div>
     <div class="admin-toolbar"><input class="input" [(ngModel)]="search" placeholder="Ara..." (keyup.enter)="load()">@if (supportsStatus) { <select class="input" [(ngModel)]="status" (ngModelChange)="load()"><option value="">Tüm durumlar</option><option value="pending">Bekleyen</option><option value="approved">Onaylı</option><option value="rejected">Reddedildi</option><option value="open">Açık</option><option value="resolved">Çözüldü</option></select> }</div>
     @if (loading) { <p>Yükleniyor...</p> } @else { <div class="card generic-admin-list">@for (item of rows; track item.id) { <article><div><strong>{{ primary(item) }}</strong><p>{{ secondary(item) }}</p><small>{{ (item.createdAt || item.updatedAt) | date:'dd.MM.yyyy HH:mm' }}</small></div><span class="badge">{{ item.status || item.paymentStatus || '' }}</span></article> } @empty { <p class="muted">Kayıt bulunamadı.</p> }</div> }`
@@ -601,6 +607,7 @@ export class AdminResourcePage implements OnInit {
 
 @Component({
   standalone: true, imports: [FormsModule, DatePipe],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `<div class="page-head ops-page-head"><div><h1>Operasyon Kayıtları</h1><p class="muted">Admin işlemlerini ve sunucu hatalarını hassas verileri kaydetmeden izleyin.</p></div><button class="btn secondary" (click)="load()">Yenile</button></div>
     <div class="ops-tabs"><button [class.active]="tab === 'audit'" (click)="tab='audit'; load()">Admin İşlemleri</button><button [class.active]="tab === 'errors'" (click)="tab='errors'; load()">Sunucu Hataları</button></div>
     @if (tab === 'audit') { <div class="ops-toolbar"><input class="input" [(ngModel)]="search" placeholder="Admin, işlem yolu veya hedef ara…" (keyup.enter)="load()"><button class="btn" (click)="load()">Ara</button></div> }
@@ -622,6 +629,7 @@ export class AdminAuditPage {
 @Component({
   standalone: true,
   imports: [FormsModule],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="page-head">
       <div><h1>Sayfa İçerikleri</h1><p class="muted">Mağazadaki kurumsal ve yasal sayfaları buradan düzenleyin.</p></div>
@@ -740,6 +748,7 @@ export class AdminContentPagesPage implements OnInit {
 @Component({
   standalone: true,
   imports: [FormsModule],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <form class="settings-page" (ngSubmit)="save()">
       <div class="page-head">

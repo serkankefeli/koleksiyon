@@ -1,4 +1,4 @@
-import { Component, input } from '@angular/core';
+import { Component, input, ChangeDetectionStrategy } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { AuthService } from '../core/auth.service';
 import { WishlistService } from '../core/wishlist.service';
@@ -9,6 +9,7 @@ import { RevealDirective } from './reveal.directive';
   selector: 'app-product-card',
   standalone: true,
   imports: [RouterLink, IconComponent, RevealDirective],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <a [routerLink]="['/urun', product().slug]" [state]="{ product: product() }" class="card interactive product-card" appReveal (click)="markHero($event)">
       <div class="product-card-image">

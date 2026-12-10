@@ -1,5 +1,5 @@
 import { DatePipe } from '@angular/common';
-import { ChangeDetectorRef, Component, OnInit } from '@angular/core';
+import { ChangeDetectorRef, Component, OnInit, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
@@ -20,6 +20,7 @@ const fulfillmentLabels: Record<string, string> = {
 @Component({
   standalone: true,
   imports: [FormsModule, DatePipe, IconComponent],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="admin-page-heading"><div><h1>Siparişler</h1><p>Sipariş durumlarını, teslimatı ve müşteriye gösterilecek bilgileri yönetin.</p></div><button class="btn secondary" (click)="load()">Yenile</button></div>
     <div class="order-admin-toolbar">
@@ -133,6 +134,7 @@ const returnLabels: Record<string, string> = {
 @Component({
   standalone: true,
   imports: [FormsModule, DatePipe, IconComponent],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="return-admin-heading">
       <div><span class="admin-eyebrow">SATIŞ SONRASI YÖNETİMİ</span><h1>İade Talepleri</h1><p>Müşteri taleplerini inceleyin, karar verin ve ödeme iadesini güvenle tamamlayın.</p></div>
@@ -291,6 +293,7 @@ export class AdminReturnsPage implements OnInit {
 @Component({
   standalone: true,
   imports: [FormsModule, DatePipe, RouterLink, IconComponent],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="stock-notify-heading">
       <div><span class="admin-eyebrow">TALEP VE STOK TAKİBİ</span><h1>Stok Bildirimleri</h1><p>Stoğa dönmesini bekleyen müşterileri ürün ve varyant bazında yönetin.</p></div>
@@ -414,6 +417,7 @@ const contactStatusLabels: Record<string, string> = {
 @Component({
   standalone: true,
   imports: [FormsModule, DatePipe, IconComponent],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="contact-admin-heading">
       <div><span class="admin-eyebrow">MÜŞTERİ DESTEK MERKEZİ</span><h1>İletişim Mesajları</h1><p>Gelen talepleri okuyun, ekip notu ekleyin ve müşteriye doğrudan yanıt verin.</p></div>
@@ -563,6 +567,7 @@ export class AdminContactMessagesPage implements OnInit {
 @Component({
   standalone: true,
   imports: [FormsModule, DatePipe, IconComponent, RouterLink],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="blog-admin-heading">
       <div><span class="admin-eyebrow">İÇERİK VE SEO YÖNETİMİ</span><h1>Blog Yönetimi</h1><p>Yazıları hazırlayın, önizleyin ve yayın durumunu tek ekrandan yönetin.</p></div>
@@ -711,6 +716,7 @@ export class AdminBlogPage implements OnInit {
 
 @Component({
   standalone: true, imports: [FormsModule, DatePipe, IconComponent, RouterLink],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="admin-page-heading"><div><h1>Müşteriler</h1><p>Hesapları, sipariş geçmişini ve müşteri etkinliğini yönetin.</p></div><button class="btn secondary" (click)="load()">Yenile</button></div>
     <div class="customer-admin-summary"><div class="card"><app-icon name="users" /><span><strong>{{ summary.total || 0 }}</strong><small>Toplam müşteri</small></span></div><div class="card"><app-icon name="check" /><span><strong>{{ summary.active || 0 }}</strong><small>Aktif hesap</small></span></div><div class="card"><app-icon name="x" /><span><strong>{{ summary.inactive || 0 }}</strong><small>Pasif hesap</small></span></div><div class="card"><app-icon name="mail" /><span><strong>{{ summary.unverified || 0 }}</strong><small>Doğrulanmamış</small></span></div></div>
@@ -742,6 +748,7 @@ export class AdminCustomersPage implements OnInit {
 @Component({
   standalone: true,
   imports: [FormsModule, DatePipe, IconComponent, RouterLink],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="admin-page-heading"><div><span class="admin-eyebrow">MÜŞTERİ DAVRANIŞLARI</span><h1>Müşteri İlgisi</h1><p>Favoriye eklenen ürünleri ve ilgilenen müşterileri ürün bazında inceleyin.</p></div><button class="btn secondary" (click)="load()">Yenile</button></div>
     @if (error) { <div class="alert danger">{{ error }}</div> }
@@ -804,6 +811,7 @@ export class AdminFavoritesPage implements OnInit {
 
 @Component({
   standalone: true, imports: [FormsModule, DatePipe, IconComponent],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="admin-page-heading"><div><h1>Kuponlar</h1><p>Genel veya müşteriye özel indirim kuponları oluşturun ve yönetin.</p></div><button class="btn" (click)="showForm=!showForm">{{ showForm ? 'Vazgeç' : 'Yeni Kupon' }}</button></div>
     @if (error && !showForm) { <div class="alert danger">{{ error }}</div> }
@@ -833,6 +841,7 @@ export class AdminCouponsPage implements OnInit {
 
 @Component({
   standalone: true, imports: [FormsModule, DatePipe, IconComponent],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="admin-page-heading"><div><h1>Yorumlar</h1><p>Müşteri yorumlarını inceleyin, onaylayın veya reddedin.</p></div><button class="btn secondary" (click)="load()">Yenile</button></div>
     <div class="review-admin-toolbar"><div class="review-status-tabs">@for (tab of tabs; track tab[0]) { <button [class.active]="status===tab[0]" (click)="status=tab[0]; load()">{{ tab[1] }}</button> }</div><div class="review-search"><app-icon name="search" [size]="17" /><input [(ngModel)]="search" (keyup.enter)="load()" placeholder="Ürün, müşteri veya e-posta ara"><button (click)="load()">Ara</button></div></div>

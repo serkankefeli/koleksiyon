@@ -1,4 +1,4 @@
-import { Component, signal } from '@angular/core';
+import { Component, signal, ChangeDetectionStrategy } from '@angular/core';
 import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { AuthService } from '../core/auth.service';
 import { IconComponent } from './icon.component';
@@ -29,6 +29,7 @@ const ADMIN_NAV = [
   selector: 'app-admin-layout',
   standalone: true,
   imports: [RouterLink, RouterLinkActive, RouterOutlet, IconComponent],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="admin-shell">
       <header class="admin-mobile-header">

@@ -1,4 +1,4 @@
-import { ChangeDetectorRef, Component, OnInit } from '@angular/core';
+import { ChangeDetectorRef, Component, OnInit, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { ApiService } from '../core/api.service';
@@ -8,6 +8,7 @@ import { IconComponent } from '../shared/icon.component';
 @Component({
   standalone: true,
   imports: [FormsModule, IconComponent],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="admin-page-heading"><div><span class="admin-eyebrow">ERİŞİM YÖNETİMİ</span><h1>Yönetici Kullanıcıları</h1><p>Admin hesaplarını, rollerini ve kendi profil bilgilerinizi yönetin.</p></div><button class="btn secondary" (click)="load()">Yenile</button></div>
     @if (error) { <div class="alert danger">{{ error }}</div> }
